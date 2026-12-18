@@ -45,7 +45,8 @@ public class AmneziaWGConfigTest {
         assertTrue(uapi.contains("jmax=50\n"));
         assertTrue(uapi.contains("s1=12\n"));
         assertTrue(uapi.contains("s4=15\n"));
-        assertTrue(uapi.contains("h1=1111111111\n"));
+        assertTrue(uapi.contains("h1=111111111\n"));
+        assertTrue(uapi.contains("h4=444444444\n"));
         assertTrue(uapi.contains("i5=11121314\n"));
         assertTrue(uapi.contains("header_protection_key="));
         assertTrue(uapi.contains("content_padding_addition=16-32\n"));
@@ -60,7 +61,7 @@ public class AmneziaWGConfigTest {
         final String quick = config.toWgQuickString();
         assertTrue(quick.contains("I1 = 01020304\n"));
         assertTrue(quick.contains("HeaderProtectionKey = " + HEADER_PROTECTION_KEY + "\n"));
-        assertEquals(config, Config.parse(new BufferedReader(new StringReader(quick))));
+        assertEquals(uapi, Config.parse(new BufferedReader(new StringReader(quick))).toWgUserspaceString());
     }
 
     @Test
