@@ -174,23 +174,49 @@ func getVkTeamsCredsCached(ctx context.Context, streamID int, useUDP bool) (stri
 }
 
 func vkTeamsWait(ctx context.Context, attempt int) error {
-	now := time.Now()
-	if left := time.Until(vkTeamsCredentialsCache.lockedUntil); left > 0 {
-		return fmt.Errorf("rate-limit cooldown ещё %v", left.Truncate(time.Second))
-	}
+	// Rate-limit and registration-budget waits are context-aware. Waiting here
+	// avoids a one-second reconnect loop that would otherwise flood the log.
+	for {
+		now := time.Now()
+		if left := time.Until(vkTeamsCredentialsCache.lockedUntil); left > 0 {
+			turnLog("[VK Teams] Rate-limit cooldown active; waiting %v", left.Truncate(time.Second))
+			timer := time.NewTimer(left)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+			continue
+		}
 
-	recent := vkTeamsCredentialsCache.recent[:0]
-	for _, stamp := range vkTeamsCredentialsCache.recent {
-		if now.Sub(stamp) < vkTeamsBudgetWindow {
-			recent = append(recent, stamp)
+		recent := vkTeamsCredentialsCache.recent[:0]
+		for _, stamp := range vkTeamsCredentialsCache.recent {
+			if now.Sub(stamp) < vkTeamsBudgetWindow {
+				recent = append(recent, stamp)
+			}
+		}
+		vkTeamsCredentialsCache.recent = recent
+		if len(recent) < vkTeamsBudget {
+			break
+		}
+
+		wait := recent[0].Add(vkTeamsBudgetWindow).Sub(now)
+		if wait <= 0 {
+			continue
+		}
+		turnLog("[VK Teams] Registration budget reached (%d/%d); waiting %v",
+			len(recent), vkTeamsBudget, wait.Truncate(time.Second))
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
 		}
 	}
-	vkTeamsCredentialsCache.recent = recent
-	if len(recent) >= vkTeamsBudget {
-		return fmt.Errorf("достигнут лимит %d регистраций за %v", vkTeamsBudget, vkTeamsBudgetWindow)
-	}
 
-	wait := vkTeamsMinInterval - now.Sub(vkTeamsCredentialsCache.lastFetch)
+	wait := vkTeamsMinInterval - time.Since(vkTeamsCredentialsCache.lastFetch)
 	if attempt > 1 {
 		retryWait := time.Duration(attempt-1) * vkTeamsRetryBaseDelay
 		if retryWait > wait {
@@ -198,7 +224,7 @@ func vkTeamsWait(ctx context.Context, attempt int) error {
 		}
 	}
 	if wait <= 0 {
-		return nil
+		return ctx.Err()
 	}
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
@@ -210,8 +236,6 @@ func vkTeamsWait(ctx context.Context, attempt int) error {
 	}
 }
 
-// newVkTeamsPost uses the same protected dialer and DNS resolver as the
-// existing VK provider. It does not use a default unprotected HTTP transport.
 func newVkTeamsPost() (vkTeamsPost, func(), error) {
 	client, err := tlsclient.NewHttpClient(
 		tlsclient.NewNoopLogger(),
