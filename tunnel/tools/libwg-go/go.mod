@@ -13,7 +13,7 @@ require (
 	github.com/pion/logging v0.2.4
 	github.com/pion/turn/v5 v5.0.2
 	golang.org/x/sys v0.39.0
-	golang.zx2c4.com/wireguard v0.0.0-20250521234502-f333402bd9cb
+	github.com/amnezia-vpn/amneziawg-go/v3 v3.1.20261116
 )
 
 require (

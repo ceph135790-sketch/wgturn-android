@@ -1,5 +1,5 @@
 /*
- * Copyright © 2017-2025 WireGuard LLC. All Rights Reserved.
+ * Copyright © 2017-2023 WireGuard LLC. All Rights Reserved.
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -78,7 +78,32 @@ public class BadConfigException extends Exception {
         PERSISTENT_KEEPALIVE("PersistentKeepalive"),
         PRE_SHARED_KEY("PresharedKey"),
         PRIVATE_KEY("PrivateKey"),
-        PUBLIC_KEY("PublicKey");
+        PUBLIC_KEY("PublicKey"),
+        JUNK_PACKET_COUNT("JunkPacketCount"),
+        JUNK_PACKET_MIN_SIZE("JunkPacketMinSize"),
+        JUNK_PACKET_MAX_SIZE("JunkPacketMaxSize"),
+        INIT_PACKET_JUNK_SIZE("InitPacketJunkSize"),
+        RESPONSE_PACKET_JUNK_SIZE("ResponsePacketJunkSize"),
+        COOKIE_REPLY_PACKET_JUNK_SIZE("CookieReplyPacketJunkSize"),
+        TRANSPORT_PACKET_JUNK_SIZE("TransportPacketJunkSize"),
+        INIT_PACKET_MAGIC_HEADER("InitPacketMagicHeader"),
+        RESPONSE_PACKET_MAGIC_HEADER("ResponsePacketMagicHeader"),
+        UNDERLOAD_PACKET_MAGIC_HEADER("UnderloadPacketMagicHeader"),
+        TRANSPORT_PACKET_MAGIC_HEADER("TransportPacketMagicHeader"),
+        SPECIAL_JUNK_I1("SpecialJunkI1"),
+        SPECIAL_JUNK_I2("SpecialJunkI2"),
+        SPECIAL_JUNK_I3("SpecialJunkI3"),
+        SPECIAL_JUNK_I4("SpecialJunkI4"),
+        SPECIAL_JUNK_I5("SpecialJunkI5"),
+        HEADER_PROTECTION_KEY("HeaderProtectionKey"),
+        CONTENT_PADDING_ADDITION("ContentPaddingAddition"),
+        REKEY_AFTER_TIME("RekeyAfterTime"),
+        REKEY_TIMEOUT("RekeyTimeout"),
+        REJECT_AFTER_TIME("RejectAfterTime"),
+        KEEPALIVE_TIMEOUT("KeepaliveTimeout"),
+        MAX_HANDSHAKE_ATTEMPTS("MaxHandshakeAttempts"),
+        RANDOM_TRAILERS("RandomTrailers"),
+        DISABLE_COOKIES("DisableCookies");
 
         private final String name;
 

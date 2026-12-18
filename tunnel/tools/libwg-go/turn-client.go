@@ -89,7 +89,8 @@ type stream struct {
 	stats     *noDtlsStats
 }
 
-const iPacketBuffMaxSize = 2048
+// Keep full UDP payload capacity: AWG I1/junk headers can exceed ordinary WG packet sizes.
+const iPacketBuffMaxSize = 65535
 
 // VK Teams TURN endpoints were verified to accept TURN over TLS on their
 // advertised host:port. Use a certificate SAN-covered DNS name for SNI and
@@ -112,9 +113,9 @@ var (
 	noDtlsRxErrorCount atomic.Uint64     // Errors in NoDTLS RX
 )
 
-// wgPacketTypeCounters tracks WireGuard message types without inspecting payloads.
-// Type 1 = handshake initiation, 2 = handshake response, 3 = cookie reply,
-// 4 = encrypted transport data (including keepalives).
+// wgPacketTypeCounters is a best-effort legacy WireGuard prefix heuristic.
+// AWG H1-H4 headers and custom junk can make these classifications opaque;
+// packet-size counters below therefore count every datagram independently.
 type wgPacketTypeCounters struct {
 	initiation atomic.Uint64
 	response   atomic.Uint64
@@ -714,9 +715,7 @@ func (s *stream) runNoDTLS(ctx context.Context, relayConn net.PacketConn, peer *
 						s.stats.turnTx92.Add(1)
 					}
 					s.stats.txTypes.add(b)
-					if len(b) >= 4 && binary.LittleEndian.Uint32(b[:4]) == 4 {
-						s.stats.txDataSizes.add(uint64(len(b)))
-					}
+					 s.stats.txDataSizes.add(uint64(len(b)))
 				}
                 packetPool.Put(b[:cap(b)])
 
@@ -751,9 +750,7 @@ func (s *stream) runNoDTLS(ctx context.Context, relayConn net.PacketConn, peer *
 					s.stats.turnRx92.Add(1)
 				}
 				s.stats.rxTypes.add(buf[:n])
-				if n >= 4 && binary.LittleEndian.Uint32(buf[:4]) == 4 {
-					s.stats.rxDataSizes.add(uint64(n))
-				}
+				 s.stats.rxDataSizes.add(uint64(n))
 			}
 
 			if from == nil || from.String() != peer.String() {
