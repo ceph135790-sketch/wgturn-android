@@ -450,6 +450,14 @@ func vkTeamsMintCredentials(ctx context.Context, streamID int, post vkTeamsPost,
 		return vkTeamsCredentials{}, fmt.Errorf("create conversation: incomplete TURN response")
 	}
 
+	// Log only sanitized URI components. Never emit raw TURN URLs, credentials,
+	// userinfo, paths, or arbitrary query parameter values.
+	for i, description := range vkteamsutil.DescribeTURNURLs(urls) {
+		turnLog("[STREAM %d] [VK Teams] TURN URL #%d: scheme=%s host=%s port=%s transport=%s security=%s support=%s",
+			streamID, i+1, description.Scheme, description.Host, description.Port,
+			description.Transport, description.Security, description.Support)
+	}
+
 	expiry := vkTeamsExpiry(username, serverDate, now())
 	turnLog("[STREAM %d] [VK Teams] TURN credentials received (URLs=%d, expires in ~%v)",
 		streamID, len(urls), time.Until(expiry).Truncate(time.Minute))
