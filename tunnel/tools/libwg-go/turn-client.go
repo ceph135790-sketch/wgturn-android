@@ -94,7 +94,7 @@ const iPacketBuffMaxSize = 2048
 // VK Teams TURN endpoints were verified to accept TURN over TLS on their
 // advertised host:port. Use a certificate SAN-covered DNS name for SNI and
 // normal x509 hostname verification; never disable certificate validation.
-const vkTeamsTLSServerName = "mycdn.me"
+const vkTeamsTLSServerName = vkteamsutil.DefaultTLSServerName
 
 var packetPool = sync.Pool{
     New: func() interface{} {
