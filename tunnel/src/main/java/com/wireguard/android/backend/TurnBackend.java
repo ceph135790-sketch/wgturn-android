@@ -151,6 +151,7 @@ public final class TurnBackend {
      * @param n Number of streams
      * @param useUdp Whether UDP is enabled
      * @param useTls Whether experimental TLS-over-TCP is enabled (VK Teams only)
+     * @param tlsServerName TLS SNI hostname and certificate identity to verify
      * @param listenAddr Local listen address
      * @param turnIp TURN server IP
      * @param turnPort TURN server port
