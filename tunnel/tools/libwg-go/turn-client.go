@@ -322,7 +322,7 @@ func parseTURNStreamFrame(b []byte) (size int, isChannelData bool, method uint16
 	if len(b) < 2 {
 		return 0, false, 0, 0, 0
 	}
-	if len(b) >= 2 && b[0] == '\\r' && b[1] == '\\n' {
+	if len(b) >= 2 && b[0] == 13 && b[1] == 10 {
 		return 2, false, 0, 0, 2 // TURN stream keepalive
 	}
 
