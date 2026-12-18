@@ -162,10 +162,12 @@ class TunnelEditorFragment : BaseFragment(), MenuProvider {
                     else -> "vk_link"
                 }
                 config?.turn?.mode = selectedMode
-                // VK Teams currently returns plain TURN URLs (UDP by default).
-                // Enable UDP automatically when the user selects this provider.
+                // VK Teams defaults to UDP; TLS is an explicit experimental alternative.
                 if (selectedMode == "vk_teams") {
+                    config?.turn?.useTls = false
                     config?.turn?.useUdp = true
+                } else {
+                    config?.turn?.useTls = false
                 }
             }
 
@@ -190,6 +192,18 @@ class TunnelEditorFragment : BaseFragment(), MenuProvider {
                     1 -> "proxy_v1"
                     2 -> "wireguard"
                     else -> "proxy_v2"
+                }
+            }
+
+            // UDP and experimental TLS/TCP are mutually exclusive.
+            turnUdpSwitch.setOnCheckedChangeListener { _, checked ->
+                if (checked && config?.turn?.useTls == true) {
+                    config?.turn?.useTls = false
+                }
+            }
+            turnTlsSwitch.setOnCheckedChangeListener { _, checked ->
+                if (checked && config?.turn?.useUdp == true) {
+                    config?.turn?.useUdp = false
                 }
             }
         }
