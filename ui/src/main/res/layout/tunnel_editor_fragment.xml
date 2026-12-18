@@ -446,6 +446,19 @@
                             app:layout_constraintStart_toEndOf="@id/turn_streams_layout"
                             app:layout_constraintTop_toBottomOf="@id/turn_vk_link_layout" />
 
+                        <com.google.android.material.switchmaterial.SwitchMaterial
+                            android:id="@+id/turn_tls_switch"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:layout_marginTop="4dp"
+                            android:checked="@={config.turn.useTls}"
+                            android:enabled="@{config.turn.enabled}"
+                            android:text="@string/turn_use_tls"
+                            android:visibility="@{config.turn.mode.equals(`vk_teams`) ? android.view.View.VISIBLE : android.view.View.GONE}"
+                            app:layout_constraintStart_toStartOf="parent"
+                            app:layout_constraintTop_toBottomOf="@id/turn_tls_switch" />
+
                         <!-- ===== Advanced Settings Section ===== -->
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/turn_advanced_toggle"
