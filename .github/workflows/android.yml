@@ -32,6 +32,10 @@ jobs:
         java -version
         go version
 
+    - name: Verify Go module graph
+      working-directory: tunnel/tools/libwg-go
+      run: go mod tidy -diff
+
     - name: Test VK Teams URL and expiry helpers
       working-directory: tunnel/tools/libwg-go
       run: go test ./vkteamsutil -v
