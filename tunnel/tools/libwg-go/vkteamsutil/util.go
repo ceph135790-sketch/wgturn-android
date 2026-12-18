@@ -361,16 +361,14 @@ func ParseTURNURLsTLS(rawURLs []string) ([]Endpoint, error) {
 		}
 		sawPlainTURN = true
 
-		// Do not silently override an explicit UDP transport selection.
-		if description.Transport == "UDP" {
+		// TLS is enabled only as an explicit override for provider URLs that
+		// omit transport, and only when the provider supplied a concrete port.
+		// Explicit UDP/TCP choices and the unverified default port are preserved.
+		if description.Transport != "UDP(default)" || strings.HasSuffix(description.Port, "(default)") {
 			continue
 		}
 
-		port := strings.TrimSuffix(description.Port, "(default)")
-		port = strings.TrimSpace(port)
-		if port == "" {
-			port = "3478"
-		}
+		port := strings.TrimSpace(description.Port)
 		portNumber, err := strconv.Atoi(port)
 		if err != nil || portNumber < 1 || portNumber > 65535 {
 			continue
