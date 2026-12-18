@@ -452,20 +452,6 @@ func vkTeamsSelectServer(ctx context.Context, urls []string, useUDP bool) (strin
 	if useUDP {
 		wantTransport = "udp"
 	}
-	var matchingTransport bool
-	var lastErr error
-
-	for _, raw := range urls {
-		scheme, rest, ok := strings.Cut(raw, ":")
-		if !ok {
-			continue
-		}
-		scheme = strings.ToLower(scheme)
-		iffunc vkTeamsSelectServer(ctx context.Context, urls []string, useUDP bool) (string, error) {
-	wantTransport := "tcp"
-	if useUDP {
-		wantTransport = "udp"
-	}
 	endpoints, err := vkteamsutil.ParseTURNURLs(urls, wantTransport)
 	if err != nil {
 		if wantTransport == "tcp" && strings.Contains(err.Error(), "no TURN/TCP URL") {
