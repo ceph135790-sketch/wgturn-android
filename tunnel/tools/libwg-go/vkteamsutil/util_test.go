@@ -166,10 +166,11 @@ func TestDescribeTURNURLsValidatesIPv6AndPorts(t *testing.T) {
 }
 
 
-func TestParseTURNURLsTLS(t *testing.T) {
+func TestParseTURNURLsTLSOnlyOverridesImplicitTransport(t *testing.T) {
 	got, err := ParseTURNURLsTLS([]string{
 		"turn:90.156.236.113:19302",
 		"turn:90.156.236.94:19302",
+		"turn:implicit-port.example",
 		"turn:explicit-udp.example:19302?transport=udp",
 		"turn:plain-tcp.example:19302?transport=tcp",
 		"turns:secure.example:5349",
@@ -177,10 +178,10 @@ func TestParseTURNURLsTLS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseTURNURLsTLS() error = %v", err)
 	}
-	if len(got) != 3 {
-		t.Fatalf("ParseTURNURLsTLS() returned %d endpoints, want 3: %#v", len(got), got)
+	if len(got) != 2 {
+		t.Fatalf("ParseTURNURLsTLS() returned %d endpoints, want 2: %#v", len(got), got)
 	}
-	wantHosts := []string{"90.156.236.113", "90.156.236.94", "plain-tcp.example"}
+	wantHosts := []string{"90.156.236.113", "90.156.236.94"}
 	for i, host := range wantHosts {
 		if got[i].Host != host {
 			t.Errorf("endpoint[%d].Host = %q, want %q", i, got[i].Host, host)
