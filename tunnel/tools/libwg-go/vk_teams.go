@@ -27,6 +27,7 @@ import (
 	tlsclient "github.com/kiper292/tls-client"
 	"github.com/kiper292/tls-client/profiles"
 	"github.com/google/uuid"
+	"golang.zx2c4.com/wireguard/android/vkteamsutil"
 )
 
 const (
@@ -437,21 +438,13 @@ func vkTeamsMintCredentials(ctx context.Context, streamID int, post vkTeamsPost,
 }
 
 func vkTeamsExpiry(username, serverDate string, now time.Time) time.Time {
-	fallback := now.Add(credentialLifetime - cacheSafetyMargin)
-	expiryText, _, _ := strings.Cut(username, ":")
-	expiryUnix, err := strconv.ParseInt(expiryText, 10, 64)
-	if err != nil {
-		return fallback
-	}
-	serverNow := now
-	if parsed, err := http.ParseTime(serverDate); err == nil {
-		serverNow = parsed
-	}
-	remaining := time.Unix(expiryUnix, 0).Sub(serverNow) - vkTeamsExpiryMargin
-	if remaining <= 0 || remaining > 48*time.Hour {
-		return fallback
-	}
-	return now.Add(remaining)
+	return vkteamsutil.CredentialExpiry(
+		username,
+		serverDate,
+		now,
+		credentialLifetime-cacheSafetyMargin,
+		vkTeamsExpiryMargin,
+	)
 }
 
 func vkTeamsSelectServer(ctx context.Context, urls []string, useUDP bool) (string, error) {
@@ -468,64 +461,30 @@ func vkTeamsSelectServer(ctx context.Context, urls []string, useUDP bool) (strin
 			continue
 		}
 		scheme = strings.ToLower(scheme)
-		if scheme != "turn" {
-			// The current WG Turn client handles plain TURN over UDP/TCP only.
-			continue
+		iffunc vkTeamsSelectServer(ctx context.Context, urls []string, useUDP bool) (string, error) {
+	wantTransport := "tcp"
+	if useUDP {
+		wantTransport = "udp"
+	}
+	endpoints, err := vkteamsutil.ParseTURNURLs(urls, wantTransport)
+	if err != nil {
+		if wantTransport == "tcp" && strings.Contains(err.Error(), "no TURN/TCP URL") {
+			return "", fmt.Errorf("VK Teams не вернул TURN/TCP URL; включите UseUDP")
 		}
+		return "", fmt.Errorf("VK Teams: %w", err)
+	}
 
-		endpoint, query, _ := strings.Cut(rest, "?")
-		endpoint = strings.TrimPrefix(endpoint, "//")
-		parsed, err := neturl.Parse("//" + endpoint)
-		if err != nil || parsed.Hostname() == "" {
-			lastErr = fmt.Errorf("invalid TURN URL")
-			continue
-		}
-		transport := "udp"
-		if query != "" {
-			params, parseErr := neturl.ParseQuery(query)
-			if parseErr != nil {
-				lastErr = fmt.Errorf("invalid TURN URL query")
-				continue
-			}
-			if value := strings.ToLower(params.Get("transport")); value != "" {
-				transport = value
-			}
-		}
-		if transport != "udp" && transport != "tcp" {
-			continue
-		}
-		if transport != wantTransport {
-			continue
-		}
-		matchingTransport = true
-
-		host := parsed.Hostname()
-		port := parsed.Port()
-		if port == "" {
-			port = "3478"
-		}
-		portNumber, err := strconv.Atoi(port)
-		if err != nil || portNumber < 1 || portNumber > 65535 {
-			lastErr = fmt.Errorf("invalid TURN port")
-			continue
-		}
-
-		resolvedIP := host
-		if net.ParseIP(host) == nil {
-			resolvedIP, err = hostCache.Resolve(ctx, host)
+	var lastErr error
+	for _, endpoint := range endpoints {
+		resolvedIP := endpoint.Host
+		if net.ParseIP(endpoint.Host) == nil {
+			resolvedIP, err = hostCache.Resolve(ctx, endpoint.Host)
 			if err != nil {
-				lastErr = fmt.Errorf("TURN DNS resolution failed for %s: %w", host, err)
+				lastErr = fmt.Errorf("TURN DNS resolution failed for %s: %w", endpoint.Host, err)
 				continue
 			}
 		}
-		return net.JoinHostPort(resolvedIP, strconv.Itoa(portNumber)), nil
-	}
-
-	if !matchingTransport && wantTransport == "tcp" {
-		return "", fmt.Errorf("VK Teams не вернул TURN/TCP URL; включите UseUDP")
-	}
-	if !matchingTransport {
-		return "", fmt.Errorf("VK Teams не вернул поддерживаемый TURN/UDP URL")
+		return net.JoinHostPort(resolvedIP, endpoint.Port), nil
 	}
 	if lastErr != nil {
 		return "", lastErr
@@ -533,9 +492,6 @@ func vkTeamsSelectServer(ctx context.Context, urls []string, useUDP bool) (strin
 	return "", fmt.Errorf("VK Teams: нет пригодного TURN endpoint")
 }
 
-// invalidateVkTeamsCredentials drops the process-local credential group after
-// TURN reports an authentication failure. The next reconnect performs one new
-// guest flow instead of reusing known-bad credentials.
 func invalidateVkTeamsCredentials(streamID int) {
 	cacheID := getCacheID(streamID)
 	vkTeamsCredentialsCache.Lock()
