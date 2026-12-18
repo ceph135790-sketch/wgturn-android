@@ -133,7 +133,7 @@ func describeTURNURL(raw string) TURNURLDescription {
 }
 
 func splitTURNAuthority(authority string) (host, port string, hasPort, ok bool) {
-	if authority == "" || strings.ContainsAny(authority, "@/?#\\t\\r\\n ") {
+	if authority == "" || strings.ContainsAny(authority, "@/?#\t\r\n ") {
 		return "", "", false, false
 	}
 
