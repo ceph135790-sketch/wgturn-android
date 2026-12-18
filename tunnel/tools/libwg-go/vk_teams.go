@@ -140,16 +140,18 @@ func getVkTeamsCredsCached(ctx context.Context, streamID int, useUDP bool) (stri
 		closePost()
 
 		if fetchErr == nil {
+			// Store even when the selected transport has no matching URL: the
+			// next reconnect must not mint another guest/conversation immediately.
+			vkTeamsCredentialsCache.entries[cacheID] = creds
+			turnLog("[STREAM %d] [VK Teams] Credentials saved in memory (group=%d, URLs=%d, lifetime ~%v)",
+				streamID, cacheID, len(creds.URLs), time.Until(creds.ExpiresAt).Truncate(time.Minute))
 			addr, selectErr := vkTeamsSelectServer(ctx, creds.URLs, useUDP)
 			if selectErr != nil {
-				turnLog("[STREAM %d] [VK Teams] Credentials получены, но endpoint не подходит выбранному транспорту: %v",
-					streamID, selectErr)
+				turnLog("[STREAM %d] [VK Teams] No endpoint for selected transport (%s): %v",
+					streamID, vkTeamsTransportName(useUDP), selectErr)
 				return "", "", "", selectErr
 			}
-			vkTeamsCredentialsCache.entries[cacheID] = creds
-			turnLog("[STREAM %d] [VK Teams] Credentials сохранены в памяти (group=%d, URL count=%d, срок действия ~%v)",
-				streamID, cacheID, len(creds.URLs), time.Until(creds.ExpiresAt).Truncate(time.Minute))
-			turnLog("[STREAM %d] [VK Teams] Выбран TURN endpoint %s (%s)",
+			turnLog("[STREAM %d] [VK Teams] Selected TURN endpoint %s (%s)",
 				streamID, addr, vkTeamsTransportName(useUDP))
 			return creds.Username, creds.Password, addr, nil
 		}
@@ -529,6 +531,17 @@ func vkTeamsSelectServer(ctx context.Context, urls []string, useUDP bool) (strin
 		return "", lastErr
 	}
 	return "", fmt.Errorf("VK Teams: нет пригодного TURN endpoint")
+}
+
+// invalidateVkTeamsCredentials drops the process-local credential group after
+// TURN reports an authentication failure. The next reconnect performs one new
+// guest flow instead of reusing known-bad credentials.
+func invalidateVkTeamsCredentials(streamID int) {
+	cacheID := getCacheID(streamID)
+	vkTeamsCredentialsCache.Lock()
+	delete(vkTeamsCredentialsCache.entries, cacheID)
+	vkTeamsCredentialsCache.Unlock()
+	turnLog("[STREAM %d] [VK Teams] Cached credentials invalidated (group=%d)", streamID, cacheID)
 }
 
 func vkTeamsTransportName(useUDP bool) string {
