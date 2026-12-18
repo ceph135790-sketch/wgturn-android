@@ -1,6 +1,7 @@
 package vkteamsutil
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -44,8 +45,8 @@ func TestCredentialExpiryUsesServerDate(t *testing.T) {
 	serverNow := time.Date(2030, 1, 1, 12, 0, 0, 0, time.UTC)
 	deviceNow := serverNow.Add(-24 * time.Hour)
 	expiryUnix := serverNow.Add(8 * time.Hour).Unix()
-	date := serverNow.Format(time.RFC1123)
-	got := CredentialExpiry(time.Unix(expiryUnix, 0).Format("1136239445")+":u", date,
+	date := serverNow.Format("Mon, 02 Jan 2006 15:04:05 GMT")
+	got := CredentialExpiry(strconv.FormatInt(expiryUnix, 10)+":u", date,
 		deviceNow, 9*time.Minute, 10*time.Minute)
 	if want := 8*time.Hour - 10*time.Minute; got.Sub(deviceNow) != want {
 		t.Fatalf("expiry in %v, want %v", got.Sub(deviceNow), want)
