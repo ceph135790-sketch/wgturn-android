@@ -2,6 +2,9 @@ name: Android CI (Manual)
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feature/vk-teams
 
 jobs:
   build:
@@ -28,6 +31,10 @@ jobs:
       run: |
         java -version
         go version
+
+    - name: Test VK Teams URL and expiry helpers
+      working-directory: tunnel/tools/libwg-go
+      run: go test ./vkteamsutil -v
 
     - name: Setup Android SDK
       uses: android-actions/setup-android@v3
