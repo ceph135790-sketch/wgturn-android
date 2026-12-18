@@ -120,8 +120,9 @@ data class TurnSettings(
                 require(sni.isNotEmpty() && sni.length <= 253 && sni.contains('.')) { "TLS SNI must be a DNS hostname" }
                 require(sni.split('.').all { label ->
                     label.isNotEmpty() && label.length <= 63 &&
-                        label.first().isLetterOrDigit() && label.last().isLetterOrDigit() &&
-                        label.all { it.isLetterOrDigit() || it == '-' }
+                        label.first().let { it in 'a'..'z' || it in '0'..'9' } &&
+                        label.last().let { it in 'a'..'z' || it in '0'..'9' } &&
+                        label.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }
                 }) { "TLS SNI contains invalid hostname characters" }
             }
             require(settings.streamsPerCred in 1..16) { "Streams per credentials must be between 1 and 16" }
