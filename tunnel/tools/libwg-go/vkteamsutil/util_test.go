@@ -200,3 +200,35 @@ func TestParseTURNURLsTLSRejectsExplicitUDPOnly(t *testing.T) {
 		t.Fatal("ParseTURNURLsTLS() accepted explicit UDP-only URL")
 	}
 }
+
+func TestNormalizeTLSServerName(t *testing.T) {
+	tests := []struct {
+		name string
+		input string
+		want string
+		wantErr bool
+	}{
+		{name: "default when empty", input: "", want: "mycdn.me"},
+		{name: "lowercase and trim", input: "  MYCDN.ME.  ", want: "mycdn.me"},
+		{name: "valid alternate hostname", input: "edge.okcdn.ru", want: "edge.okcdn.ru"},
+		{name: "reject IP address", input: "90.156.236.113", wantErr: true},
+		{name: "reject hostname without dot", input: "localhost", wantErr: true},
+		{name: "reject port", input: "mycdn.me:443", wantErr: true},
+		{name: "reject URL", input: "https://mycdn.me", wantErr: true},
+		{name: "reject wildcard", input: "*.mycdn.me", wantErr: true},
+		{name: "reject empty label", input: "mycdn..me", wantErr: true},
+		{name: "reject leading hyphen", input: "-edge.mycdn.me", wantErr: true},
+		{name: "reject underscore", input: "bad_name.mycdn.me", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := NormalizeTLSServerName(tt.input)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("NormalizeTLSServerName(%q) error = %v, wantErr %v", tt.input, err, tt.wantErr)
+			}
+			if !tt.wantErr && got != tt.want {
+				t.Fatalf("NormalizeTLSServerName(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}
