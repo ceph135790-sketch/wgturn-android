@@ -23,6 +23,7 @@ data class TurnSettings(
     val streamsPerCred: Int = 4,
     val watchdogTimeout: Int = 0,
     val useTls: Boolean = false,
+    val tlsServerName: String = "mycdn.me",
 ) {
     fun toComments(): List<String> {
         val lines = mutableListOf(
@@ -31,6 +32,7 @@ data class TurnSettings(
             "#@wgt:EnableTURN = $enabled",
             "#@wgt:UseUDP = $useUdp",
             "#@wgt:UseTLS = $useTls",
+            "#@wgt:TLSServerName = $tlsServerName",
             "#@wgt:IPPort = $peer",
             "#@wgt:VKLink = $vkLink",
             "#@wgt:Mode = $mode",
@@ -54,6 +56,7 @@ data class TurnSettings(
             var streams = 4
             var useUdp = false
             var useTls = false
+            var tlsServerName = "mycdn.me"
             var localPort = 9000
             var turnIp = ""
             var turnPort = 0
@@ -75,6 +78,7 @@ data class TurnSettings(
                     "enableturn" -> enabled = value.toBoolean()
                     "useudp" -> useUdp = value.toBoolean()
                     "usetls" -> useTls = value.toBoolean()
+                    "tlsservername" -> tlsServerName = value
                     "ipport" -> peer = value
                     "vklink" -> vkLink = value
                     "mode" -> mode = value
@@ -94,7 +98,7 @@ data class TurnSettings(
                 peerType = if (noDtlsLegacy) "wireguard" else "proxy_v2"
             }
 
-            return if (foundAny) TurnSettings(enabled, peer, vkLink, mode, streams, useUdp, localPort, turnIp, turnPort, peerType, streamsPerCred, watchdogTimeout, useTls) else null
+            return if (foundAny) TurnSettings(enabled, peer, vkLink, mode, streams, useUdp, localPort, turnIp, turnPort, peerType, streamsPerCred, watchdogTimeout, useTls, tlsServerName) else null
         }
 
         fun validate(settings: TurnSettings): TurnSettings {
@@ -112,6 +116,13 @@ data class TurnSettings(
                 require(settings.mode == "vk_teams") { "TLS transport is currently supported only for VK Teams" }
                 require(settings.peerType == "wireguard") { "Experimental TLS transport currently requires WireGuard peer type" }
                 require(!settings.useUdp) { "UseTLS and UseUDP cannot both be enabled" }
+                val sni = settings.tlsServerName.trim().trimEnd('.').lowercase(Locale.ENGLISH)
+                require(sni.isNotEmpty() && sni.length <= 253 && sni.contains('.')) { "TLS SNI must be a DNS hostname" }
+                require(sni.split('.').all { label ->
+                    label.isNotEmpty() && label.length <= 63 &&
+                        label.first().isLetterOrDigit() && label.last().isLetterOrDigit() &&
+                        label.all { it.isLetterOrDigit() || it == '-' }
+                }) { "TLS SNI contains invalid hostname characters" }
             }
             require(settings.streamsPerCred in 1..16) { "Streams per credentials must be between 1 and 16" }
 
