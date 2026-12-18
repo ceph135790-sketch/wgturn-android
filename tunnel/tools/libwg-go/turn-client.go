@@ -94,6 +94,27 @@ const iPacketBuffMaxSize = 2048
 // advertised host:port. Use a certificate SAN-covered DNS name for SNI and
 // normal x509 hostname verification; never disable certificate validation.
 const vkTeamsTLSServerName = "mycdn.me"
+func normalizeVkTeamsTLSServerName(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		value = vkTeamsTLSServerName
+	}
+	value = strings.TrimSuffix(strings.ToLower(value), ".")
+	if len(value) == 0 || len(value) > 253 || net.ParseIP(value) != nil {
+		return "", fmt.Errorf("invalid TLS SNI hostname")
+	}
+	for _, label := range strings.Split(value, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return "", fmt.Errorf("invalid TLS SNI hostname")
+		}
+		for _, r := range label {
+			if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-') {
+				return "", fmt.Errorf("invalid TLS SNI hostname")
+			}
+		}
+	}
+	return value, nil
+}
 
 var packetPool = sync.Pool{
     New: func() interface{} {
@@ -300,7 +321,7 @@ func (s *noDtlsStats) logLoop(ctx context.Context) {
 	}
 }
 
-func (s *stream) run(link string, peer *net.UDPAddr, udp bool, useTLS bool, okchan chan<- struct{}, turnIp string, turnPort int, peerType string) {
+func (s *stream) run(link string, peer *net.UDPAddr, udp bool, useTLS bool, tlsServerName string, okchan chan<- struct{}, turnIp string, turnPort int, peerType string) {
 	for {
 		select {
 		case <-s.ctx.Done(): return
@@ -355,7 +376,7 @@ func (s *stream) run(link string, peer *net.UDPAddr, udp bool, useTLS bool, okch
 					return fmt.Errorf("TURN TLS/TCP dial failed: %w", err)
 				}
 				tlsConn := tls.Client(c, &tls.Config{
-					ServerName: vkTeamsTLSServerName,
+					ServerName: tlsServerName,
 					MinVersion: tls.VersionTLS12,
 					MaxVersion: tls.VersionTLS12,
 				})
@@ -365,7 +386,7 @@ func (s *stream) run(link string, peer *net.UDPAddr, udp bool, useTLS bool, okch
 				}
 				defer tlsConn.Close()
 				turnLog("[STREAM %d] [VK Teams] TURN TLS connected (version=TLS 1.2, SNI=%s, certificate verification=enabled)",
-					s.id, vkTeamsTLSServerName)
+					s.id, tlsServerName)
 				turnConn = turn.NewSTUNConn(tlsConn)
 			} else if udp {
 				c, err := dialer.DialContext(sCtx, "udp", addr)
@@ -748,7 +769,7 @@ var turnMutex sync.Mutex
 // Global credentials function for mode selection (set by wgTurnProxyStart)
 var globalGetCreds getCredsFunc
 //export wgTurnProxyStart
-func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int, udp C.int, useTLSC C.int, listenAddrC *C.char, turnIpC *C.char, turnPortC C.int, peerTypeC *C.char, streamsPerCredC C.int, watchdogTimeoutC C.int, networkHandleC C.longlong) int32 {
+func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int, udp C.int, useTLSC C.int, tlsServerNameC *C.char, listenAddrC *C.char, turnIpC *C.char, turnPortC C.int, peerTypeC *C.char, streamsPerCredC C.int, watchdogTimeoutC C.int, networkHandleC C.longlong) int32 {
 	// Force initialization of resolver and HTTP client with current environment
 	wgNotifyNetworkChange()
 
@@ -770,6 +791,15 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	turnPort := int(turnPortC)
 	peerType := C.GoString(peerTypeC)
 	useTLS := useTLSC != 0
+	tlsServerName := C.GoString(tlsServerNameC)
+	if useTLS {
+		normalizedSNI, sniErr := normalizeVkTeamsTLSServerName(tlsServerName)
+		if sniErr != nil {
+			turnLog("[PROXY] Invalid TLS SNI hostname; refusing TLS startup")
+			return -1
+		}
+		tlsServerName = normalizedSNI
+	}
 	streamsPerCred = int(streamsPerCredC)
 	watchdogTimeout := int(watchdogTimeoutC)
 	networkHandle := int64(networkHandleC)
@@ -876,7 +906,7 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	streams := make([]*stream, int(n))
 	for i := 0; i < int(n); i++ {
 		streams[i] = &stream{ctx: ctx, id: i, in: make(chan []byte, 512), out: lc, sessionID: sessionID, cert: &cert, watchdogTimeout: watchdogTimeout, stats: proxyStats}
-		go streams[i].run(link, peer, udp != 0, useTLS, ok, turnIp, turnPort, peerType)
+		go streams[i].run(link, peer, udp != 0, useTLS, tlsServerName, ok, turnIp, turnPort, peerType)
 		time.Sleep(200 * time.Millisecond)
 	}
 
