@@ -17,6 +17,7 @@ import "C"
 import (
 	"context"
 	"crypto/tls"
+	"encoding/binary"
 	"fmt"
 	"net"
 	"net/http"
@@ -84,6 +85,7 @@ type stream struct {
 	sessionID []byte
 	cert      *tls.Certificate
 	watchdogTimeout int
+	stats     *noDtlsStats
 }
 
 const iPacketBuffMaxSize = 2048;
@@ -100,9 +102,93 @@ var (
 	dtlsRxErrorCount  atomic.Uint64      // Errors in DTLS RX goroutine
 	relayTxErrorCount atomic.Uint64      // Errors in relay TX
 	relayRxErrorCount atomic.Uint64      // Errors in relay RX
-	noDtlsTxDropCount atomic.Uint64      // Drops in NoDTLS TX
+	noDtlsTxDropCount atomic.Uint64      // Errors/drops in NoDTLS TX
 	noDtlsRxErrorCount atomic.Uint64     // Errors in NoDTLS RX
 )
+
+// wgPacketTypeCounters tracks WireGuard message types without inspecting payloads.
+// Type 1 = handshake initiation, 2 = handshake response, 3 = cookie reply,
+// 4 = encrypted transport data (including keepalives).
+type wgPacketTypeCounters struct {
+	initiation atomic.Uint64
+	response   atomic.Uint64
+	cookie     atomic.Uint64
+	transport  atomic.Uint64
+	other      atomic.Uint64
+}
+
+func (c *wgPacketTypeCounters) add(packet []byte) {
+	if len(packet) < 4 {
+		c.other.Add(1)
+		return
+	}
+	switch binary.LittleEndian.Uint32(packet[:4]) {
+	case 1:
+		c.initiation.Add(1)
+	case 2:
+		c.response.Add(1)
+	case 3:
+		c.cookie.Add(1)
+	case 4:
+		c.transport.Add(1)
+	default:
+		c.other.Add(1)
+	}
+}
+
+// noDtlsStats spans the complete local-UDP <-> TURN relay path.
+// Counters are process-local and contain packet metadata only.
+type noDtlsStats struct {
+	localInPackets atomic.Uint64
+	localInBytes   atomic.Uint64
+	queuePackets   atomic.Uint64
+	queueBytes     atomic.Uint64
+	queueDropNoStream atomic.Uint64
+	queueDropFull     atomic.Uint64
+
+	turnTxPackets atomic.Uint64
+	turnTxBytes   atomic.Uint64
+	turnTxErrors  atomic.Uint64
+	turnTx92      atomic.Uint64
+	txTypes       wgPacketTypeCounters
+
+	turnRxPackets atomic.Uint64
+	turnRxBytes   atomic.Uint64
+	turnRx92      atomic.Uint64
+	turnRxPeerPackets atomic.Uint64
+	turnRxPeerBytes   atomic.Uint64
+	turnRxSourceMismatch atomic.Uint64
+	turnRxNoPeer atomic.Uint64
+	rxTypes       wgPacketTypeCounters
+
+	localOutPackets atomic.Uint64
+	localOutBytes   atomic.Uint64
+	localOutErrors  atomic.Uint64
+}
+
+func (s *noDtlsStats) logLoop(ctx context.Context) {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	turnLog("[PROXY] [VK Teams][RXTX] counters enabled; cumulative totals every 10s")
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			turnLog("[PROXY] [VK Teams][RXTX] local_in=%d/%dB queued=%d/%dB drop_no_stream=%d drop_queue_full=%d TURN_TX=%d/%dB TXerr=%d TX_92B=%d TX_wg{init=%d,resp=%d,cookie=%d,data=%d,other=%d} TURN_RX=%d/%dB RX_92B=%d RX_wg{init=%d,resp=%d,cookie=%d,data=%d,other=%d} peer_match=%d/%dB src_mismatch=%d no_peer=%d local_out=%d/%dB out_err=%d",
+				s.localInPackets.Load(), s.localInBytes.Load(),
+				s.queuePackets.Load(), s.queueBytes.Load(),
+				s.queueDropNoStream.Load(), s.queueDropFull.Load(),
+				s.turnTxPackets.Load(), s.turnTxBytes.Load(), s.turnTxErrors.Load(), s.turnTx92.Load(),
+				s.txTypes.initiation.Load(), s.txTypes.response.Load(), s.txTypes.cookie.Load(), s.txTypes.transport.Load(), s.txTypes.other.Load(),
+				s.turnRxPackets.Load(), s.turnRxBytes.Load(), s.turnRx92.Load(),
+				s.rxTypes.initiation.Load(), s.rxTypes.response.Load(), s.rxTypes.cookie.Load(), s.rxTypes.transport.Load(), s.rxTypes.other.Load(),
+				s.turnRxPeerPackets.Load(), s.turnRxPeerBytes.Load(), s.turnRxSourceMismatch.Load(), s.turnRxNoPeer.Load(),
+				s.localOutPackets.Load(), s.localOutBytes.Load(), s.localOutErrors.Load())
+		}
+	}
+}
 
 func (s *stream) run(link string, peer *net.UDPAddr, udp bool, okchan chan<- struct{}, turnIp string, turnPort int, peerType string) {
 	for {
@@ -258,11 +344,22 @@ func (s *stream) runNoDTLS(ctx context.Context, relayConn net.PacketConn, peer *
 			select {
 			case <-sCtx.Done(): return
 			case b := <-s.in:
-                _, err := relayConn.WriteTo(b, peer)
+                n, err := relayConn.WriteTo(b, peer)
+				if err == nil && s.stats != nil {
+					s.stats.turnTxPackets.Add(1)
+					s.stats.turnTxBytes.Add(uint64(n))
+					if n == 92 {
+						s.stats.turnTx92.Add(1)
+					}
+					s.stats.txTypes.add(b)
+				}
                 packetPool.Put(b[:cap(b)])
 
                 if err != nil {
 					noDtlsTxDropCount.Add(1)
+					if s.stats != nil {
+						s.stats.turnTxErrors.Add(1)
+					}
 					turnLog("[STREAM %d] TX error: %v", s.id, err)
 					return
 				}
@@ -281,17 +378,51 @@ func (s *stream) runNoDTLS(ctx context.Context, relayConn net.PacketConn, peer *
 				turnLog("[STREAM %d] RX error: %v", s.id, err)
 				return
 			}
-			if from.String() == peer.String() {
-				addr := s.peer.Load()
-				if addr == nil {
-					turnLog("[STREAM %d] RX: no peer address yet", s.id)
-					continue
+
+			if s.stats != nil {
+				s.stats.turnRxPackets.Add(1)
+				s.stats.turnRxBytes.Add(uint64(n))
+				if n == 92 {
+					s.stats.turnRx92.Add(1)
 				}
-				if _, err := s.out.WriteTo(buf[:n], *addr); err != nil {
-					noDtlsRxErrorCount.Add(1)
-					turnLog("[STREAM %d] RX write error: %v", s.id, err)
-					return
+				s.stats.rxTypes.add(buf[:n])
+			}
+
+			if from == nil || from.String() != peer.String() {
+				if s.stats != nil {
+					mismatch := s.stats.turnRxSourceMismatch.Add(1)
+					if mismatch <= 3 {
+						turnLog("[STREAM %d] [VK Teams][RXTX] TURN source mismatch #%d: got=%v expected=%s",
+							s.id, mismatch, from, peer.String())
+					}
 				}
+				continue
+			}
+			if s.stats != nil {
+				s.stats.turnRxPeerPackets.Add(1)
+				s.stats.turnRxPeerBytes.Add(uint64(n))
+			}
+
+			addr := s.peer.Load()
+			if addr == nil {
+				if s.stats != nil {
+					s.stats.turnRxNoPeer.Add(1)
+				}
+				turnLog("[STREAM %d] RX: no peer address yet", s.id)
+				continue
+			}
+			nWritten, err := s.out.WriteTo(buf[:n], *addr)
+			if err != nil {
+				noDtlsRxErrorCount.Add(1)
+				if s.stats != nil {
+					s.stats.localOutErrors.Add(1)
+				}
+				turnLog("[STREAM %d] RX write error: %v", s.id, err)
+				return
+			}
+			if s.stats != nil {
+				s.stats.localOutPackets.Add(1)
+				s.stats.localOutBytes.Add(uint64(nWritten))
 			}
 		}
 	}()
@@ -535,6 +666,12 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 		}
 	}
 
+	var proxyStats *noDtlsStats
+	if mode == "vk_teams" && peerType == "wireguard" {
+		proxyStats = &noDtlsStats{}
+		go proxyStats.logLoop(ctx)
+	}
+
 	// Resolve peerAddr via cascading DNS (if it's a domain)
 	var peer *net.UDPAddr
 	host, port, err := net.SplitHostPort(peerAddr)
@@ -593,7 +730,7 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	ok := make(chan struct{}, int(n))
 	streams := make([]*stream, int(n))
 	for i := 0; i < int(n); i++ {
-		streams[i] = &stream{ctx: ctx, id: i, in: make(chan []byte, 512), out: lc, sessionID: sessionID, cert: &cert, watchdogTimeout: watchdogTimeout}
+		streams[i] = &stream{ctx: ctx, id: i, in: make(chan []byte, 512), out: lc, sessionID: sessionID, cert: &cert, watchdogTimeout: watchdogTimeout, stats: proxyStats}
 		go streams[i].run(link, peer, udp != 0, ok, turnIp, turnPort, peerType)
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -610,6 +747,11 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 			    return
 			}
 
+			if proxyStats != nil {
+				proxyStats.localInPackets.Add(1)
+				proxyStats.localInBytes.Add(uint64(nRead))
+			}
+
 			// Round-Robin selection
 			lastUsed = (lastUsed + 1) % nStreams
 
@@ -623,6 +765,9 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
             }
 
             if s == nil {
+				if proxyStats != nil {
+					proxyStats.queueDropNoStream.Add(1)
+				}
                 packetPool.Put(b[:cap(b)])
             	continue
             }
@@ -632,8 +777,14 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 
 			select {
 			case s.in <- b[:nRead]:
-				// Packet queued successfully
+				if proxyStats != nil {
+					proxyStats.queuePackets.Add(1)
+					proxyStats.queueBytes.Add(uint64(nRead))
+				}
 			default:
+				if proxyStats != nil {
+					proxyStats.queueDropFull.Add(1)
+				}
                 packetPool.Put(b[:cap(b)])
 			}
 		}
