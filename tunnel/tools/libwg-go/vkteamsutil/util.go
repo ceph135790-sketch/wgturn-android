@@ -314,3 +314,52 @@ func CredentialExpiry(username, serverDate string, now time.Time, fallback, safe
 	}
 	return now.Add(remaining)
 }
+
+
+// ParseTURNURLsTLS selects endpoints for the experimental TLS-over-TCP
+// transport. VK Teams currently returns plain "turn:" URIs without an
+// explicit transport parameter, but the provider endpoints were independently
+// verified to expose TURN over TLS on the same host and port. This is an
+// explicit client-side transport override, not an interpretation of "turn:"
+// as a secure URI. Explicit "transport=udp" URLs are not overridden.
+func ParseTURNURLsTLS(rawURLs []string) ([]Endpoint, error) {
+	var endpoints []Endpoint
+	sawPlainTURN := false
+
+	for _, raw := range rawURLs {
+		description := describeTURNURL(raw)
+		if description.Scheme != "turn" || description.Support != "current-client" {
+			continue
+		}
+		sawPlainTURN = true
+
+		// Do not silently override an explicit UDP transport selection.
+		if description.Transport == "UDP" {
+			continue
+		}
+
+		port := strings.TrimSuffix(description.Port, "(default)")
+		port = strings.TrimSpace(port)
+		if port == "" {
+			port = "3478"
+		}
+		portNumber, err := strconv.Atoi(port)
+		if err != nil || portNumber < 1 || portNumber > 65535 {
+			continue
+		}
+		if description.Host == "" {
+			continue
+		}
+		endpoints = append(endpoints, Endpoint{
+			Host: description.Host, Port: strconv.Itoa(portNumber), Transport: "tls",
+		})
+	}
+
+	if len(endpoints) > 0 {
+		return endpoints, nil
+	}
+	if !sawPlainTURN {
+		return nil, fmt.Errorf("no plain TURN URL available for experimental TLS/TCP")
+	}
+	return nil, fmt.Errorf("no TURN endpoint suitable for experimental TLS/TCP")
+}
