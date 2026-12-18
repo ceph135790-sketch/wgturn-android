@@ -14,7 +14,7 @@ import static org.junit.Assert.fail;
 
 public class AmneziaWGConfigTest {
     private static final String KEY = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
-    private static final String HEADER_PROTECTION_KEY = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    private static final String HEADER_PROTECTION_KEY = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
 
     @Test
     public void parsesAndSerializesAwg20And31WithoutLosingParameters() throws Exception {
@@ -26,7 +26,7 @@ public class AmneziaWGConfigTest {
                 "Jc = 4\nJmin = 10\nJmax = 50\n" +
                 "S1 = 12\nS2 = 13\nS3 = 14\nS4 = 15\n" +
                 "H1 = 111111111\nH2 = 222222222\nH3 = 333333333\nH4 = 444444444\n" +
-                "I1 = 01020304\nI2 = 05060708\nI3 = 090A0B0C\nI4 = 0D0E0F10\nI5 = 11121314\n" +
+                "I1 = <b 01020304>\nI2 = <t><r 8>\nI3 = <rc 6>\nI4 = <rd 4>\nI5 = <d>\n" +
                 "HeaderProtectionKey = " + HEADER_PROTECTION_KEY + "\n" +
                 "ContentPaddingAddition = 16-32\n" +
                 "RekeyAfterTime = 120\nRekeyTimeout = 5\nRejectAfterTime = 180\n" +
@@ -47,7 +47,11 @@ public class AmneziaWGConfigTest {
         assertTrue(uapi.contains("s4=15\n"));
         assertTrue(uapi.contains("h1=111111111\n"));
         assertTrue(uapi.contains("h4=444444444\n"));
-        assertTrue(uapi.contains("i5=11121314\n"));
+        assertTrue(uapi.contains("i1=<b 01020304>\n"));
+        assertTrue(uapi.contains("i2=<t><r 8>\n"));
+        assertTrue(uapi.contains("i3=<rc 6>\n"));
+        assertTrue(uapi.contains("i4=<rd 4>\n"));
+        assertTrue(uapi.contains("i5=<d>\n"));
         assertTrue(uapi.contains("header_protection_key="));
         assertTrue(uapi.contains("content_padding_addition=16-32\n"));
         assertTrue(uapi.contains("rekey_after_time=120\n"));
@@ -59,7 +63,7 @@ public class AmneziaWGConfigTest {
         assertTrue(uapi.contains("disable_cookies=0\n"));
 
         final String quick = config.toWgQuickString();
-        assertTrue(quick.contains("I1 = 01020304\n"));
+        assertTrue(quick.contains("I1 = <b 01020304>\n"));
         assertTrue(quick.contains("HeaderProtectionKey = " + HEADER_PROTECTION_KEY + "\n"));
         assertEquals(uapi, Config.parse(new BufferedReader(new StringReader(quick))).toWgUserspaceString());
     }
