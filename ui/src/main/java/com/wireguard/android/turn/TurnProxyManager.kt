@@ -219,6 +219,7 @@ class TurnProxyManager(private val context: Context) {
                     settings.peer, settings.vkLink, settings.mode, settings.streams,
                     if (settings.useUdp) 1 else 0,
                     if (settings.useTls) 1 else 0,
+                    settings.tlsServerName,
                     "127.0.0.1:${settings.localPort}",
                     settings.turnIp,
                     settings.turnPort,
