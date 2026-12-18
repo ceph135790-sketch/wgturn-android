@@ -35,7 +35,7 @@ import (
 	"github.com/pion/dtls/v3/pkg/crypto/selfsign"
 	"github.com/pion/logging"
 	"github.com/pion/turn/v5"
-	"golang.zx2c4.com/wireguard/android/tunnel/tools/libwg-go/vkteamsutil"
+	"golang.zx2c4.com/wireguard/android/vkteamsutil"
 )
 
 var turnClientTag = C.CString("WireGuard/TurnClient")
