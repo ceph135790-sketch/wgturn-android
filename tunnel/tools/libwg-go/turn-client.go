@@ -241,6 +241,221 @@ func (c *observedTurnPacketConn) ReadFrom(p []byte) (int, net.Addr, error) {
 	return n, addr, err
 }
 
+
+type turnTLSStreamCounters struct {
+	active atomic.Bool
+
+	appTxCalls atomic.Uint64
+	appTxBytes atomic.Uint64
+	appTxErrors atomic.Uint64
+	appRxCalls atomic.Uint64
+	appRxBytes atomic.Uint64
+	appRxErrors atomic.Uint64
+
+	txAllocate atomic.Uint64
+	txCreatePermission atomic.Uint64
+	txChannelBind atomic.Uint64
+	txSendIndication atomic.Uint64
+	txChannelData atomic.Uint64
+	txOtherSTUN atomic.Uint64
+	txInvalid atomic.Uint64
+	txKeepalive atomic.Uint64
+
+	rxAllocateSuccess atomic.Uint64
+	rxAllocateError atomic.Uint64
+	rxCreatePermissionSuccess atomic.Uint64
+	rxCreatePermissionError atomic.Uint64
+	rxChannelBindSuccess atomic.Uint64
+	rxChannelBindError atomic.Uint64
+	rxDataIndication atomic.Uint64
+	rxChannelData atomic.Uint64
+	rxOtherSTUN atomic.Uint64
+	rxInvalid atomic.Uint64
+	rxKeepalive atomic.Uint64
+}
+
+// observedTURNStreamConn observes decrypted TURN frames around Pion's STUNConn.
+// It records only frame types and byte counts; payloads and credentials are never logged.
+type observedTURNStreamConn struct {
+	net.Conn
+	stats *turnTLSStreamCounters
+
+	readMu sync.Mutex
+	readBuf []byte
+	writeMu sync.Mutex
+	writeBuf []byte
+}
+
+func (c *observedTURNStreamConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if c.stats != nil {
+		if n > 0 {
+			c.stats.appRxCalls.Add(1)
+			c.stats.appRxBytes.Add(uint64(n))
+			c.observeFrames(false, p[:n])
+		}
+		if err != nil {
+			c.stats.appRxErrors.Add(1)
+		}
+	}
+	return n, err
+}
+
+func (c *observedTURNStreamConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	if c.stats != nil {
+		if n > 0 {
+			c.stats.appTxCalls.Add(1)
+			c.stats.appTxBytes.Add(uint64(n))
+			c.observeFrames(true, p[:n])
+		}
+		if err != nil {
+			c.stats.appTxErrors.Add(1)
+		}
+	}
+	return n, err
+}
+
+// parseTURNStreamFrame returns state 1 for a complete frame, 0 for incomplete,
+// and -1 for invalid. TURN-over-stream frames are STUN messages or ChannelData.
+func parseTURNStreamFrame(b []byte) (size int, isChannelData bool, method uint16, class uint8, state int) {
+	if len(b) < 2 {
+		return 0, false, 0, 0, 0
+	}
+	if len(b) >= 2 && b[0] == '\\r' && b[1] == '\\n' {
+		return 2, false, 0, 0, 2 // TURN stream keepalive
+	}
+
+	typ := binary.BigEndian.Uint16(b[:2])
+	if typ >= 0x4000 && typ <= 0x7fff {
+		if len(b) < 4 {
+			return 0, true, 0, 0, 0
+		}
+		payloadLen := int(binary.BigEndian.Uint16(b[2:4]))
+		paddedLen := (payloadLen + 3) &^ 3
+		total := 4 + paddedLen
+		if len(b) < total {
+			return 0, true, 0, 0, 0
+		}
+		return total, true, 0, 0, 1
+	}
+
+	if typ&0xc000 != 0 {
+		return 0, false, 0, 0, -1
+	}
+	if len(b) < 8 {
+		return 0, false, 0, 0, 0
+	}
+	if binary.BigEndian.Uint32(b[4:8]) != 0x2112a442 {
+		return 0, false, 0, 0, -1
+	}
+	if len(b) < 20 {
+		return 0, false, 0, 0, 0
+	}
+	total := 20 + int(binary.BigEndian.Uint16(b[2:4]))
+	if len(b) < total {
+		return 0, false, 0, 0, 0
+	}
+	method = (typ & 0x000f) | ((typ & 0x00e0) >> 1) | ((typ & 0x3e00) >> 2)
+	class = uint8(((typ >> 4) & 0x01) | ((typ >> 7) & 0x02))
+	return total, false, method, class, 1
+}
+
+func (c *observedTURNStreamConn) observeFrames(outbound bool, data []byte) {
+	var mu *sync.Mutex
+	var buf *[]byte
+	if outbound {
+		mu, buf = &c.writeMu, &c.writeBuf
+	} else {
+		mu, buf = &c.readMu, &c.readBuf
+	}
+	mu.Lock()
+	defer mu.Unlock()
+
+	*buf = append(*buf, data...)
+	for len(*buf) > 0 {
+		size, channelData, method, class, state := parseTURNStreamFrame(*buf)
+		switch state {
+		case 0:
+			// Keep an incomplete tail for the next stream read/write.
+			if len(*buf) > 65555 {
+				if outbound {
+					c.stats.txInvalid.Add(1)
+				} else {
+					c.stats.rxInvalid.Add(1)
+				}
+				*buf = nil
+			}
+			return
+		case -1:
+			if outbound {
+				c.stats.txInvalid.Add(1)
+			} else {
+				c.stats.rxInvalid.Add(1)
+			}
+			// Do not interfere with the stream. Reset only the observer buffer.
+			*buf = nil
+			return
+		case 2:
+			if outbound {
+				c.stats.txKeepalive.Add(1)
+			} else {
+				c.stats.rxKeepalive.Add(1)
+			}
+		case 1:
+			c.stats.recordTURNFrame(outbound, channelData, method, class)
+		}
+		*buf = (*buf)[size:]
+	}
+}
+
+func (s *turnTLSStreamCounters) recordTURNFrame(outbound, channelData bool, method uint16, class uint8) {
+	if outbound {
+		if channelData {
+			s.txChannelData.Add(1)
+			return
+		}
+		switch {
+		case method == 3 && class == 0:
+			s.txAllocate.Add(1)
+		case method == 8 && class == 0:
+			s.txCreatePermission.Add(1)
+		case method == 9 && class == 0:
+			s.txChannelBind.Add(1)
+		case method == 6 && class == 1:
+			s.txSendIndication.Add(1)
+		case method == 4 && class == 0:
+			s.txOtherSTUN.Add(1) // Refresh request
+		default:
+			s.txOtherSTUN.Add(1)
+		}
+		return
+	}
+
+	if channelData {
+		s.rxChannelData.Add(1)
+		return
+	}
+	switch {
+	case method == 3 && class == 2:
+		s.rxAllocateSuccess.Add(1)
+	case method == 3 && class == 3:
+		s.rxAllocateError.Add(1)
+	case method == 8 && class == 2:
+		s.rxCreatePermissionSuccess.Add(1)
+	case method == 8 && class == 3:
+		s.rxCreatePermissionError.Add(1)
+	case method == 9 && class == 2:
+		s.rxChannelBindSuccess.Add(1)
+	case method == 9 && class == 3:
+		s.rxChannelBindError.Add(1)
+	case method == 7 && class == 1:
+		s.rxDataIndication.Add(1)
+	default:
+		s.rxOtherSTUN.Add(1)
+	}
+}
+
 type noDtlsStats struct {
 	localInPackets atomic.Uint64
 	localInBytes   atomic.Uint64
@@ -271,6 +486,7 @@ type noDtlsStats struct {
 	txDataSizes packetSizeCounters
 	rxDataSizes packetSizeCounters
 	turnWire turnWireCounters
+	tlsStream turnTLSStreamCounters
 }
 
 func (s *noDtlsStats) logLoop(ctx context.Context) {
@@ -297,6 +513,13 @@ func (s *noDtlsStats) logLoop(ctx context.Context) {
 				s.localOutPackets.Load(), s.localOutBytes.Load(), s.localOutErrors.Load(),
 				s.turnWire.txPackets.Load(), s.turnWire.txBytes.Load(), s.turnWire.txSendIndication.Load(), s.turnWire.txChannelData.Load(), s.turnWire.txChannelBind.Load(), s.turnWire.txPermission.Load(), s.turnWire.txOther.Load(), s.turnWire.txErrors.Load(),
 				s.turnWire.rxPackets.Load(), s.turnWire.rxBytes.Load(), s.turnWire.rxDataIndication.Load(), s.turnWire.rxChannelData.Load(), s.turnWire.rxChannelBindOK.Load(), s.turnWire.rxPermissionOK.Load(), s.turnWire.rxOther.Load())
+			if s.tlsStream.active.Load() {
+				turnLog("[PROXY] [VK Teams][TLS-IO] app_tx=%d/%dB write_err=%d tx{allocate=%d,create_perm=%d,channel_bind=%d,send_ind=%d,channel_data=%d,other_stun=%d,invalid=%d,keepalive=%d} app_rx=%d/%dB read_err=%d rx{allocate_ok=%d,allocate_error=%d,create_perm_ok=%d,create_perm_error=%d,channel_bind_ok=%d,channel_bind_error=%d,data_ind=%d,channel_data=%d,other_stun=%d,invalid=%d,keepalive=%d}",
+					s.tlsStream.appTxCalls.Load(), s.tlsStream.appTxBytes.Load(), s.tlsStream.appTxErrors.Load(),
+					s.tlsStream.txAllocate.Load(), s.tlsStream.txCreatePermission.Load(), s.tlsStream.txChannelBind.Load(), s.tlsStream.txSendIndication.Load(), s.tlsStream.txChannelData.Load(), s.tlsStream.txOtherSTUN.Load(), s.tlsStream.txInvalid.Load(), s.tlsStream.txKeepalive.Load(),
+					s.tlsStream.appRxCalls.Load(), s.tlsStream.appRxBytes.Load(), s.tlsStream.appRxErrors.Load(),
+					s.tlsStream.rxAllocateSuccess.Load(), s.tlsStream.rxAllocateError.Load(), s.tlsStream.rxCreatePermissionSuccess.Load(), s.tlsStream.rxCreatePermissionError.Load(), s.tlsStream.rxChannelBindSuccess.Load(), s.tlsStream.rxChannelBindError.Load(), s.tlsStream.rxDataIndication.Load(), s.tlsStream.rxChannelData.Load(), s.tlsStream.rxOtherSTUN.Load(), s.tlsStream.rxInvalid.Load(), s.tlsStream.rxKeepalive.Load())
+			}
 		}
 	}
 }
@@ -367,7 +590,12 @@ func (s *stream) run(link string, peer *net.UDPAddr, udp bool, useTLS bool, tlsS
 				defer tlsConn.Close()
 				turnLog("[STREAM %d] [VK Teams] TURN TLS connected (version=TLS 1.2, SNI=%s, certificate verification=enabled)",
 					s.id, tlsServerName)
-				turnConn = turn.NewSTUNConn(tlsConn)
+				var observedTLSConn net.Conn = tlsConn
+				if s.stats != nil {
+					s.stats.tlsStream.active.Store(true)
+					observedTLSConn = &observedTURNStreamConn{Conn: tlsConn, stats: &s.stats.tlsStream}
+				}
+				turnConn = turn.NewSTUNConn(observedTLSConn)
 			} else if udp {
 				c, err := dialer.DialContext(sCtx, "udp", addr)
 				if err != nil { return fmt.Errorf("TURN UDP dial failed: %w", err) }
