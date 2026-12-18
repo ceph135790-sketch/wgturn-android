@@ -784,17 +784,17 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	watchdogTimeout := int(watchdogTimeoutC)
 	networkHandle := int64(networkHandleC)
 
+	if useTLS && (mode != "vk_teams" || peerType != "wireguard" || udp != 0) {
+		turnLog("[PROXY] Rejecting invalid experimental TLS settings (VK Teams + WireGuard + TCP selection required)")
+		return -1
+	}
+
 	turnLog("[PROXY] Hub starting on %s (streams=%d, mode=%s, peerType=%s, streamsPerCred=%d, watchdogTimeout=%d, networkHandle=%d, tls=%t)", listenAddr, int(n), mode, peerType, streamsPerCred, watchdogTimeout, networkHandle, useTLS)
 	turnMutex.Lock()
 	if currentTurnCancel != nil { currentTurnCancel() }
 	ctx, cancel := context.WithCancel(context.Background())
 	currentTurnCancel = cancel
 	turnMutex.Unlock()
-
-	if useTLS && (mode != "vk_teams" || peerType != "wireguard" || udp != 0) {
-		turnLog("[PROXY] Rejecting invalid experimental TLS settings (VK Teams + WireGuard + TCP selection required)")
-		return -1
-	}
 
 	// Setup credentials function based on mode. The packet relay below remains
 	// independent from the selected credential provider.
