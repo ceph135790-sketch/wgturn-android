@@ -43,7 +43,7 @@ const (
 	vkTeamsMaxBody     = 1 << 20
 	vkTeamsExpiryMargin = 10 * time.Minute
 	vkTeamsMinInterval = time.Second
-	vkTeamsRetryDelay  = time.Second
+	vkTeamsRetryBaseDelay = time.Second
 	vkTeamsRateLockout = time.Minute
 	vkTeamsMaxAttempts = 3
 	vkTeamsBudgetWindow = 10 * time.Minute
@@ -78,7 +78,6 @@ func (e *vkTeamsHTTPError) Is(target error) bool {
 
 var (
 	vkTeamsNewPost = newVkTeamsPost
-	vkTeamsRetryDelay = vkTeamsRetryDelay
 	vkTeamsCredentialsCache = struct {
 		sync.Mutex
 		entries     map[int]vkTeamsCredentials
@@ -190,7 +189,7 @@ func vkTeamsWait(ctx context.Context, attempt int) error {
 
 	wait := vkTeamsMinInterval - now.Sub(vkTeamsCredentialsCache.lastFetch)
 	if attempt > 1 {
-		retryWait := time.Duration(attempt-1) * vkTeamsRetryDelay
+		retryWait := time.Duration(attempt-1) * vkTeamsRetryBaseDelay
 		if retryWait > wait {
 			wait = retryWait
 		}
