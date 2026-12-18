@@ -156,10 +156,16 @@ class TunnelEditorFragment : BaseFragment(), MenuProvider {
             }
 
             turnModeSpinner.setOnItemClickListener { _, _, position, _ ->
-                config?.turn?.mode = when (position) {
+                val selectedMode = when (position) {
                     1 -> "wb"
                     2 -> "vk_teams"
                     else -> "vk_link"
+                }
+                config?.turn?.mode = selectedMode
+                // VK Teams currently returns plain TURN URLs (UDP by default).
+                // Enable UDP automatically when the user selects this provider.
+                if (selectedMode == "vk_teams") {
+                    config?.turn?.useUdp = true
                 }
             }
 
