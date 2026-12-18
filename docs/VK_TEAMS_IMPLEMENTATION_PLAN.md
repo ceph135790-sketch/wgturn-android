@@ -19,6 +19,7 @@ Add a third TURN credential provider, `Mode=vk_teams`, using the VK Teams guest 
 - First release uses in-process credential caching; do not persist guest tokens or TURN passwords to disk.
 - Respect the actual TURN credential expiry parsed from the username and server Date header, with a safety margin and a bounded fallback.
 - Parse all returned TURN URLs, but only select a URL/transport combination supported by the current WG Turn client. Do not silently assume unsupported URL schemes or transports work.
+- The current VK Teams response uses plain `turn:` URLs (UDP by default); the Android UI enables `UseUDP` when this mode is selected. TCP is used only if the API explicitly returns a `transport=tcp` URL.
 - Add dedicated VK Teams diagnostics. Logs may include stage names, HTTP status/error codes, cache events, selected TURN host/port, remaining credential lifetime, Allocate status and reconnect causes. Never log guest tokens, aimsid, auth/session keys, TURN username/password, request bodies, or full credential-bearing URLs.
 - Preserve qWDTT attribution and GPL-3.0 licensing obligations for any code derived from qWDTT. Do not relabel copied code as Apache-2.0.
 
