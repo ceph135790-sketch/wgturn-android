@@ -192,7 +192,7 @@ class TurnSettingsProxy : BaseObservable, Parcelable {
             if (!peer.contains(':')) {
                 throw BadConfigException(BadConfigException.Section.PEER, BadConfigException.Location.ENDPOINT, BadConfigException.Reason.INVALID_VALUE, peer)
             }
-            if (mode != "wb" && vkLink.isBlank()) {
+            if (mode == "vk_link" && vkLink.isBlank()) {
                 throw BadConfigException(BadConfigException.Section.INTERFACE, BadConfigException.Location.TOP_LEVEL, BadConfigException.Reason.MISSING_ATTRIBUTE, vkLink)
             }
         }
