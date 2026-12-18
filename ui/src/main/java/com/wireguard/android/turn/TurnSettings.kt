@@ -116,7 +116,7 @@ data class TurnSettings(
                 require(settings.mode == "vk_teams") { "TLS transport is currently supported only for VK Teams" }
                 require(settings.peerType == "wireguard") { "Experimental TLS transport currently requires WireGuard peer type" }
                 require(!settings.useUdp) { "UseTLS and UseUDP cannot both be enabled" }
-                val sni = settings.tlsServerName.trim().trimEnd('.').lowercase(Locale.ENGLISH)
+                val sni = settings.tlsServerName.trim().removeSuffix(".").lowercase(Locale.ENGLISH)
                 require(sni.isNotEmpty() && sni.length <= 253 && sni.contains('.')) { "TLS SNI must be a DNS hostname" }
                 require(sni.split('.').all { label ->
                     label.isNotEmpty() && label.length <= 63 &&
