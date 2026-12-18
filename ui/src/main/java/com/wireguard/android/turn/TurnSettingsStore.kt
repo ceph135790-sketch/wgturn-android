@@ -43,6 +43,7 @@ class TurnSettingsStore(private val context: Context) {
                     streams = json.optInt("streams", 4),
                     useUdp = json.optBoolean("useUdp", false),
                     useTls = json.optBoolean("useTls", false),
+                    tlsServerName = json.optString("tlsServerName", "mycdn.me"),
                     localPort = json.optInt("localPort", 9000),
                     turnIp = json.optString("turnIp", ""),
                     turnPort = json.optInt("turnPort", 0),
@@ -74,6 +75,7 @@ class TurnSettingsStore(private val context: Context) {
             .put("streams", settings.streams)
             .put("useUdp", settings.useUdp)
             .put("useTls", settings.useTls)
+            .put("tlsServerName", settings.tlsServerName)
             .put("localPort", settings.localPort)
             .put("turnIp", settings.turnIp)
             .put("turnPort", settings.turnPort)
