@@ -164,3 +164,39 @@ func TestDescribeTURNURLsValidatesIPv6AndPorts(t *testing.T) {
 		t.Errorf("invalid authority/port should be rejected: %#v", got)
 	}
 }
+
+
+func TestParseTURNURLsTLS(t *testing.T) {
+	got, err := ParseTURNURLsTLS([]string{
+		"turn:90.156.236.113:19302",
+		"turn:90.156.236.94:19302",
+		"turn:explicit-udp.example:19302?transport=udp",
+		"turn:plain-tcp.example:19302?transport=tcp",
+		"turns:secure.example:5349",
+	})
+	if err != nil {
+		t.Fatalf("ParseTURNURLsTLS() error = %v", err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("ParseTURNURLsTLS() returned %d endpoints, want 3: %#v", len(got), got)
+	}
+	wantHosts := []string{"90.156.236.113", "90.156.236.94", "plain-tcp.example"}
+	for i, host := range wantHosts {
+		if got[i].Host != host {
+			t.Errorf("endpoint[%d].Host = %q, want %q", i, got[i].Host, host)
+		}
+		if got[i].Port != "19302" {
+			t.Errorf("endpoint[%d].Port = %q, want 19302", i, got[i].Port)
+		}
+		if got[i].Transport != "tls" {
+			t.Errorf("endpoint[%d].Transport = %q, want tls", i, got[i].Transport)
+		}
+	}
+}
+
+func TestParseTURNURLsTLSRejectsExplicitUDPOnly(t *testing.T) {
+	_, err := ParseTURNURLsTLS([]string{"turn:server.example:19302?transport=udp"})
+	if err == nil {
+		t.Fatal("ParseTURNURLsTLS() accepted explicit UDP-only URL")
+	}
+}
