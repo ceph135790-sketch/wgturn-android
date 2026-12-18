@@ -88,6 +88,7 @@ type stream struct {
 	cert      *tls.Certificate
 	watchdogTimeout int
 	stats     *noDtlsStats
+	i1Pending atomic.Bool
 }
 
 // Keep full UDP payload capacity: AWG I1/junk headers can exceed ordinary WG packet sizes.
@@ -472,7 +473,6 @@ func (s *turnTLSStreamCounters) recordTURNFrame(outbound, channelData bool, meth
 type noDtlsStats struct {
 	i1Expected atomic.Bool
 	i1LocalSeen atomic.Bool
-	i1TxPending atomic.Bool
 
 	localInPackets atomic.Uint64
 	localInBytes   atomic.Uint64
@@ -723,7 +723,7 @@ func (s *stream) runNoDTLS(ctx context.Context, relayConn net.PacketConn, peer *
 			select {
 			case <-sCtx.Done(): return
 			case b := <-s.in:
-				isI1 := s.stats != nil && s.stats.i1TxPending.CompareAndSwap(true, false)
+				isI1 := s.i1Pending.CompareAndSwap(true, false)
 				if isI1 {
 					logI1Packet("TX_ATTEMPT", s.id, peer.String(), b, "")
 				}
@@ -1183,7 +1183,6 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 			if proxyStats != nil && proxyStats.i1Expected.Load() &&
 				proxyStats.i1LocalSeen.CompareAndSwap(false, true) {
 				i1Candidate = true
-				proxyStats.i1TxPending.Store(true)
 				source := "unknown"
 				if addr != nil {
 					source = addr.String()
@@ -1208,12 +1207,15 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 					proxyStats.queueDropNoStream.Add(1)
 				}
 				if i1Candidate {
-					proxyStats.i1TxPending.Store(false)
 					logI1Packet("DROP_NO_READY_STREAM", -1, peer.String(), b[:nRead], "")
 				}
                 packetPool.Put(b[:cap(b)])
             	continue
             }
+
+			if i1Candidate {
+				s.i1Pending.Store(true)
+			}
 
 			returnAddr := addr
 			s.peer.Store(&returnAddr)
@@ -1229,7 +1231,7 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 					proxyStats.queueDropFull.Add(1)
 				}
 				if i1Candidate {
-					proxyStats.i1TxPending.Store(false)
+					s.i1Pending.Store(false)
 					logI1Packet("DROP_QUEUE_FULL", s.id, peer.String(), b[:nRead], "")
 				}
                 packetPool.Put(b[:cap(b)])
