@@ -266,6 +266,7 @@
     <string-array name="turn_mode_options">
         <item>@string/turn_mode_vk_link</item>
         <item>@string/turn_mode_wb</item>
+        <item>@string/turn_mode_vk_teams</item>
     </string-array>
     <string name="turn_peer_type">Peer type</string>
     <string name="turn_peer_address">Peer address</string>
@@ -280,6 +281,7 @@
     <string name="turn_server_mode">TURN server</string>
     <string name="turn_mode_vk_link">VK Link</string>
     <string name="turn_mode_wb">WB</string>
+    <string name="turn_mode_vk_teams">VK Teams</string>
     <string name="turn_peer">Peer</string>
     <string name="turn_peer_hint">IP:Port</string>
     <string name="turn_vk_link">VK Calls link</string>
