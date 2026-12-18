@@ -22,6 +22,204 @@ type Endpoint struct {
 	Transport string
 }
 
+type TURNURLDescription struct {
+	Scheme    string
+	Host      string
+	Port      string
+	Transport string
+	Security  string
+	Support   string
+}
+
+// DescribeTURNURLs returns safe endpoint summaries for diagnostics. It never
+// includes raw URI text, userinfo, paths, fragments, or query parameter values
+// other than the normalized transport classification.
+func DescribeTURNURLs(rawURLs []string) []TURNURLDescription {
+	out := make([]TURNURLDescription, 0, len(rawURLs))
+	for _, raw := range rawURLs {
+		out = append(out, describeTURNURL(raw))
+	}
+	return out
+}
+
+func describeTURNURL(raw string) TURNURLDescription {
+	desc := TURNURLDescription{Scheme: "unknown", Support: "invalid-uri"}
+	value := strings.TrimSpace(raw)
+	scheme, rest, ok := strings.Cut(value, ":")
+	if !ok {
+		return desc
+	}
+	scheme = strings.ToLower(scheme)
+	if !isSafeTURNToken(scheme) {
+		scheme = "unknown"
+	}
+	desc.Scheme = scheme
+	if scheme != "turn" && scheme != "turns" {
+		desc.Support = "unsupported-scheme"
+		return desc
+	}
+
+	// RFC 7065 TURN URIs use scheme:host[:port][?transport=...], not
+	// generic hierarchical URLs. Keep parsing the authority explicitly.
+	authority, query, hasQuery := strings.Cut(rest, "?")
+	if strings.ContainsAny(authority, "/#") || strings.HasPrefix(authority, "//") {
+		return desc
+	}
+	host, port, hasPort, valid := splitTURNAuthority(authority)
+	if !valid {
+		return desc
+	}
+
+	transportParam := ""
+	if hasQuery {
+		params, err := neturl.ParseQuery(query)
+		if err != nil {
+			return desc
+		}
+		values := params["transport"]
+		if len(values) > 1 {
+			return desc
+		}
+		if len(values) == 1 {
+			transportParam = strings.ToLower(strings.TrimSpace(values[0]))
+			if transportParam == "" {
+				return desc
+			}
+		}
+	}
+
+	switch scheme {
+	case "turn":
+		desc.Security = "plain"
+		switch transportParam {
+		case "":
+			desc.Transport = "UDP(default)"
+		case "udp":
+			desc.Transport = "UDP"
+		case "tcp":
+			desc.Transport = "TCP"
+		default:
+			desc.Transport = "unsupported"
+			desc.Support = "unsupported-transport"
+			return desc
+		}
+		desc.Support = "current-client"
+	case "turns":
+		desc.Security = "encrypted"
+		switch transportParam {
+		case "", "tcp":
+			desc.Transport = "TLS/TCP"
+		case "udp":
+			desc.Transport = "DTLS/UDP"
+		default:
+			desc.Transport = "unsupported"
+			desc.Support = "unsupported-transport"
+			return desc
+		}
+		desc.Support = "not-yet-supported"
+	}
+
+	if !hasPort {
+		if scheme == "turns" {
+			desc.Port = "5349(default)"
+		} else {
+			desc.Port = "3478(default)"
+		}
+	} else {
+		desc.Port = port
+	}
+	desc.Host = host
+	return desc
+}
+
+func splitTURNAuthority(authority string) (host, port string, hasPort, ok bool) {
+	if authority == "" || strings.ContainsAny(authority, "@/?#\\t\\r\\n ") {
+		return "", "", false, false
+	}
+
+	if strings.HasPrefix(authority, "[") {
+		end := strings.IndexByte(authority, ']')
+		if end < 0 {
+			return "", "", false, false
+		}
+		host = authority[1:end]
+		if net.ParseIP(host) == nil || !strings.Contains(host, ":") {
+			return "", "", false, false
+		}
+		suffix := authority[end+1:]
+		if suffix == "" {
+			return host, "", false, true
+		}
+		if !strings.HasPrefix(suffix, ":") || len(suffix) == 1 {
+			return "", "", false, false
+		}
+		port = suffix[1:]
+		hasPort = true
+	} else {
+		if strings.ContainsAny(authority, "[]") || strings.Count(authority, ":") > 1 {
+			return "", "", false, false
+		}
+		if strings.Contains(authority, ":") {
+			host, port, _ = strings.Cut(authority, ":")
+			if port == "" {
+				return "", "", false, false
+			}
+			hasPort = true
+		} else {
+			host = authority
+		}
+		if !validTURNHost(host) {
+			return "", "", false, false
+		}
+	}
+
+	if hasPort {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return "", "", false, false
+		}
+		port = strconv.Itoa(n)
+	}
+	return host, port, hasPort, true
+}
+
+func validTURNHost(host string) bool {
+	if net.ParseIP(host) != nil {
+		return true
+	}
+	if host == "" || len(host) > 253 {
+		return false
+	}
+	name := strings.TrimSuffix(host, ".")
+	if name == "" {
+		return false
+	}
+	for _, label := range strings.Split(name, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+				(r >= '0' && r <= '9') || r == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isSafeTURNToken(value string) bool {
+	if value == "" {
+		return false
+	}
+	for _, r := range value {
+		if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '+' || r == '-' || r == '.') {
+			return false
+		}
+	}
+	return true
+}
+
 func ParseTURNURLs(rawURLs []string, desiredTransport string) ([]Endpoint, error) {
 	desiredTransport = strings.ToLower(strings.TrimSpace(desiredTransport))
 	if desiredTransport != "udp" && desiredTransport != "tcp" {
