@@ -56,6 +56,13 @@ class TurnSettingsProxy : BaseObservable, Parcelable {
         }
 
     @get:Bindable
+    var useTls: Boolean = false
+        set(value) {
+            field = value
+            notifyPropertyChanged(BR.useTls)
+        }
+
+    @get:Bindable
     var localPort: String = ""
         set(value) {
             field = value
@@ -111,6 +118,7 @@ class TurnSettingsProxy : BaseObservable, Parcelable {
         mode = parcel.readString() ?: "vk_link"
         streams = parcel.readString() ?: ""
         useUdp = parcel.readInt() != 0
+        useTls = parcel.readInt() != 0
         localPort = parcel.readString() ?: ""
         turnIp = parcel.readString() ?: ""
         turnPort = parcel.readString() ?: ""
@@ -130,6 +138,7 @@ class TurnSettingsProxy : BaseObservable, Parcelable {
             mode = other.mode
             streams = other.streams.toString()
             useUdp = other.useUdp
+            useTls = other.useTls
             localPort = other.localPort.toString()
             turnIp = other.turnIp
             turnPort = if (other.turnPort > 0) other.turnPort.toString() else ""
@@ -148,6 +157,7 @@ class TurnSettingsProxy : BaseObservable, Parcelable {
         dest.writeString(mode)
         dest.writeString(streams)
         dest.writeInt(if (useUdp) 1 else 0)
+        dest.writeInt(if (useTls) 1 else 0)
         dest.writeString(localPort)
         dest.writeString(turnIp)
         dest.writeString(turnPort)
@@ -204,6 +214,7 @@ class TurnSettingsProxy : BaseObservable, Parcelable {
             mode = mode,
             streams = parsedStreams,
             useUdp = useUdp,
+            useTls = useTls,
             localPort = parsedPort,
             turnIp = turnIp.trim(),
             turnPort = parsedTurnPort,
