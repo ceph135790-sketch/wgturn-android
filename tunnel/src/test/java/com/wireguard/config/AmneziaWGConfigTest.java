@@ -25,7 +25,7 @@ public class AmneziaWGConfigTest {
                 "DNS = 1.1.1.1\n" +
                 "Jc = 4\nJmin = 10\nJmax = 50\n" +
                 "S1 = 12\nS2 = 13\nS3 = 14\nS4 = 15\n" +
-                "H1 = 1111111111\nH2 = 2222222222\nH3 = 3333333333\nH4 = 4444444444\n" +
+                "H1 = 111111111\nH2 = 222222222\nH3 = 333333333\nH4 = 444444444\n" +
                 "I1 = 01020304\nI2 = 05060708\nI3 = 090A0B0C\nI4 = 0D0E0F10\nI5 = 11121314\n" +
                 "HeaderProtectionKey = " + HEADER_PROTECTION_KEY + "\n" +
                 "ContentPaddingAddition = 16-32\n" +
