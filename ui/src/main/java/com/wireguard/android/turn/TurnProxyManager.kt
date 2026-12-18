@@ -218,6 +218,7 @@ class TurnProxyManager(private val context: Context) {
                 val ret = TurnBackend.wgTurnProxyStart(
                     settings.peer, settings.vkLink, settings.mode, settings.streams,
                     if (settings.useUdp) 1 else 0,
+                    if (settings.useTls) 1 else 0,
                     "127.0.0.1:${settings.localPort}",
                     settings.turnIp,
                     settings.turnPort,
