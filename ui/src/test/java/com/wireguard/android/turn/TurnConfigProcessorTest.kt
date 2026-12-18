@@ -39,6 +39,6 @@ class TurnConfigProcessorTest {
 
         val activeConfig = TurnConfigProcessor.modifyConfigForActiveTurn(config, settings)
         assertEquals("<b 01020304>", activeConfig.`interface`.specialJunkI1.orElse(null))
-        assertTrue(activeConfig.toWgUserspaceString().contains("i1=<b 01020304>\\n"))
+        assertTrue(activeConfig.toWgUserspaceString().contains("i1=<b 01020304>\n"))
     }
 }
