@@ -121,6 +121,9 @@ func (s *stream) run(link string, peer *net.UDPAddr, udp bool, okchan chan<- str
 			}
 			user, pass, addr, err := globalGetCreds(sCtx, link, s.id)
 			if err != nil { return fmt.Errorf("TURN creds failed: %w", err) }
+			if link == vkTeamsLinkPlaceholder {
+				turnLog("[STREAM %d] [VK Teams] Credentials ready; setting up TURN session", s.id)
+			}
 
 			// Override TURN address if provided
 			if turnIp != "" {
@@ -172,7 +175,11 @@ func (s *stream) run(link string, peer *net.UDPAddr, udp bool, okchan chan<- str
 				return fmt.Errorf("TURN listen failed: %w", err)
 			}
 
-			turnLog("[STREAM %d] Requesting TURN allocation...", s.id)
+			if link == vkTeamsLinkPlaceholder {
+				turnLog("[STREAM %d] [VK Teams] Sending TURN Allocate request...", s.id)
+			} else {
+				turnLog("[STREAM %d] Requesting TURN allocation...", s.id)
+			}
 			relayConn, err := client.Allocate()
 			if err != nil {
 				// Check if this is an authentication error (stale credentials)
@@ -184,9 +191,15 @@ func (s *stream) run(link string, peer *net.UDPAddr, udp bool, okchan chan<- str
 			defer relayConn.Close()
 
 			turnLog("[STREAM %d] Allocated relay address: %s", s.id, relayConn.LocalAddr())
+			if link == vkTeamsLinkPlaceholder {
+				turnLog("[STREAM %d] [VK Teams] TURN Allocate succeeded", s.id)
+			}
 
 			// Delegate to mode-specific handler
 			if peerType == "wireguard" {
+				if link == vkTeamsLinkPlaceholder {
+					turnLog("[STREAM %d] [VK Teams] Direct WireGuard relay active; DTLS is disabled", s.id)
+				}
 				return s.runNoDTLS(sCtx, relayConn, peer, okchan)
 			}
 			// proxy_v2 and proxy_v1 both use DTLS, but v2 sends session+stream handshake
@@ -475,13 +488,22 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	currentTurnCancel = cancel
 	turnMutex.Unlock()
 
-	// Setup credentials function based on mode
-	if mode == "wb" {
+	// Setup credentials function based on mode. The packet relay below remains
+	// independent from the selected credential provider.
+	switch mode {
+	case "wb":
 		turnLog("[PROXY] Using WB credential mode")
 		globalGetCreds = func(ctx context.Context, link string, streamID int) (string, string, string, error) {
 			return getCredsCached(ctx, link, streamID, wbFetch)
 		}
-	} else {
+	case "vk_teams":
+		useUDP := udp != 0
+		turnLog("[PROXY] [VK Teams] Guest credential mode selected (TURN transport=%s, peerType=%s)",
+			vkTeamsTransportName(useUDP), peerType)
+		globalGetCreds = func(ctx context.Context, _ string, streamID int) (string, string, string, error) {
+			return getVkTeamsCredsCached(ctx, streamID, useUDP)
+		}
+	default:
 		turnLog("[PROXY] Using VK Link credential mode")
 		parts := strings.Split(vklink, "join/")
 		link := parts[len(parts)-1]
@@ -517,11 +539,15 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 		if err != nil { return -1 }
 	}
 
-	// Determine link for VK mode (for WB mode, link is just "wb")
+	// The link value selects the matching credential namespace.
+	// VK Teams deliberately uses a fixed placeholder: it has no call link/hash.
 	var link string
-	if mode == "wb" {
+	switch mode {
+	case "wb":
 		link = "wb"
-	} else {
+	case "vk_teams":
+		link = vkTeamsLinkPlaceholder
+	default:
 		parts := strings.Split(vklink, "join/")
 		link = parts[len(parts)-1]
 		if idx := strings.IndexAny(link, "/?#"); idx != -1 { link = link[:idx] }
