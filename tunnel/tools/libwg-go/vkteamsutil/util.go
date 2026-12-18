@@ -16,6 +16,34 @@ import (
 	"time"
 )
 
+const DefaultTLSServerName = "mycdn.me"
+
+// NormalizeTLSServerName validates a DNS hostname suitable for TLS SNI.
+// A blank value selects the default VK Teams certificate hostname.
+func NormalizeTLSServerName(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		value = DefaultTLSServerName
+	}
+	value = strings.TrimSuffix(strings.ToLower(value), ".")
+	if len(value) == 0 || len(value) > 253 || net.ParseIP(value) != nil {
+		return "", fmt.Errorf("invalid TLS SNI hostname")
+	}
+	for _, label := range strings.Split(value, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return "", fmt.Errorf("invalid TLS SNI hostname")
+		}
+		for _, r := range label {
+			if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-') {
+				return "", fmt.Errorf("invalid TLS SNI hostname")
+			}
+		}
+	}
+	if !strings.Contains(value, ".") {
+		return "", fmt.Errorf("TLS SNI must be a fully qualified DNS hostname")
+	}
+	return value, nil
+}
 type Endpoint struct {
 	Host      string
 	Port      string
