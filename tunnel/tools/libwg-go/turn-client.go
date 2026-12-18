@@ -138,6 +138,103 @@ func (c *wgPacketTypeCounters) add(packet []byte) {
 
 // noDtlsStats spans the complete local-UDP <-> TURN relay path.
 // Counters are process-local and contain packet metadata only.
+type packetSizeCounters struct {
+	le64 atomic.Uint64
+	le92 atomic.Uint64
+	le128 atomic.Uint64
+	le256 atomic.Uint64
+	le512 atomic.Uint64
+	le1024 atomic.Uint64
+	gt1024 atomic.Uint64
+	max atomic.Uint64
+}
+
+func (c *packetSizeCounters) add(size uint64) {
+	switch {
+	case size <= 64: c.le64.Add(1)
+	case size <= 92: c.le92.Add(1)
+	case size <= 128: c.le128.Add(1)
+	case size <= 256: c.le256.Add(1)
+	case size <= 512: c.le512.Add(1)
+	case size <= 1024: c.le1024.Add(1)
+	default: c.gt1024.Add(1)
+	}
+	for {
+		old := c.max.Load()
+		if size <= old || c.max.CompareAndSwap(old, size) { break }
+	}
+}
+
+// turnWireCounters observes only outer TURN framing, never packet payloads.
+type turnWireCounters struct {
+	txPackets atomic.Uint64
+	txBytes atomic.Uint64
+	txErrors atomic.Uint64
+	txSendIndication atomic.Uint64
+	txChannelData atomic.Uint64
+	txChannelBind atomic.Uint64
+	txPermission atomic.Uint64
+	txOther atomic.Uint64
+	rxPackets atomic.Uint64
+	rxBytes atomic.Uint64
+	rxDataIndication atomic.Uint64
+	rxChannelData atomic.Uint64
+	rxChannelBindOK atomic.Uint64
+	rxPermissionOK atomic.Uint64
+	rxOther atomic.Uint64
+}
+
+func (c *turnWireCounters) recordTx(p []byte, n int, err error) {
+	if err != nil { c.txErrors.Add(1); return }
+	c.txPackets.Add(1)
+	c.txBytes.Add(uint64(n))
+	if len(p) >= 4 && p[0]&0xC0 == 0x40 {
+		c.txChannelData.Add(1)
+		return
+	}
+	if len(p) < 20 || p[0]&0xC0 != 0 { c.txOther.Add(1); return }
+	switch binary.BigEndian.Uint16(p[:2]) {
+	case 0x0016: c.txSendIndication.Add(1)
+	case 0x0009: c.txChannelBind.Add(1)
+	case 0x0008: c.txPermission.Add(1)
+	default: c.txOther.Add(1)
+	}
+}
+
+func (c *turnWireCounters) recordRx(p []byte, n int) {
+	if n <= 0 { return }
+	c.rxPackets.Add(1)
+	c.rxBytes.Add(uint64(n))
+	if len(p) >= 4 && p[0]&0xC0 == 0x40 {
+		c.rxChannelData.Add(1)
+		return
+	}
+	if len(p) < 20 || p[0]&0xC0 != 0 { c.rxOther.Add(1); return }
+	switch binary.BigEndian.Uint16(p[:2]) {
+	case 0x0017: c.rxDataIndication.Add(1)
+	case 0x0109: c.rxChannelBindOK.Add(1)
+	case 0x0108: c.rxPermissionOK.Add(1)
+	default: c.rxOther.Add(1)
+	}
+}
+
+type observedTurnPacketConn struct {
+	net.PacketConn
+	stats *noDtlsStats
+}
+
+func (c *observedTurnPacketConn) WriteTo(p []byte, addr net.Addr) (int, error) {
+	n, err := c.PacketConn.WriteTo(p, addr)
+	if c.stats != nil { c.stats.turnWire.recordTx(p, n, err) }
+	return n, err
+}
+
+func (c *observedTurnPacketConn) ReadFrom(p []byte) (int, net.Addr, error) {
+	n, addr, err := c.PacketConn.ReadFrom(p)
+	if err == nil && c.stats != nil { c.stats.turnWire.recordRx(p[:n], n) }
+	return n, addr, err
+}
+
 type noDtlsStats struct {
 	localInPackets atomic.Uint64
 	localInBytes   atomic.Uint64
@@ -164,6 +261,10 @@ type noDtlsStats struct {
 	localOutPackets atomic.Uint64
 	localOutBytes   atomic.Uint64
 	localOutErrors  atomic.Uint64
+
+	txDataSizes packetSizeCounters
+	rxDataSizes packetSizeCounters
+	turnWire turnWireCounters
 }
 
 func (s *noDtlsStats) logLoop(ctx context.Context) {
@@ -176,16 +277,20 @@ func (s *noDtlsStats) logLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			turnLog("[PROXY] [VK Teams][RXTX] local_in=%d/%dB queued=%d/%dB drop_no_stream=%d drop_queue_full=%d TURN_TX=%d/%dB TXerr=%d TX_92B=%d TX_wg{init=%d,resp=%d,cookie=%d,data=%d,other=%d} TURN_RX=%d/%dB RX_92B=%d RX_wg{init=%d,resp=%d,cookie=%d,data=%d,other=%d} peer_match=%d/%dB src_mismatch=%d no_peer=%d local_out=%d/%dB out_err=%d",
+			turnLog("[PROXY] [VK Teams][RXTX] local_in=%d/%dB queued=%d/%dB drop_no_stream=%d drop_queue_full=%d TURN_TX=%d/%dB TXerr=%d TX_92B=%d TX_wg{init=%d,resp=%d,cookie=%d,data=%d,other=%d} TX_data_len{le64=%d,le92=%d,le128=%d,le256=%d,le512=%d,le1024=%d,gt1024=%d,max=%d} TURN_RX=%d/%dB RX_92B=%d RX_wg{init=%d,resp=%d,cookie=%d,data=%d,other=%d} RX_data_len{le64=%d,le92=%d,le128=%d,le256=%d,le512=%d,le1024=%d,gt1024=%d,max=%d} peer_match=%d/%dB src_mismatch=%d no_peer=%d local_out=%d/%dB out_err=%d TURN_WIRE_TX=%d/%dB{send_ind=%d,channel_data=%d,channel_bind=%d,permission=%d,other=%d,err=%d} TURN_WIRE_RX=%d/%dB{data_ind=%d,channel_data=%d,bind_ok=%d,permission_ok=%d,other=%d}",
 				s.localInPackets.Load(), s.localInBytes.Load(),
 				s.queuePackets.Load(), s.queueBytes.Load(),
 				s.queueDropNoStream.Load(), s.queueDropFull.Load(),
 				s.turnTxPackets.Load(), s.turnTxBytes.Load(), s.turnTxErrors.Load(), s.turnTx92.Load(),
 				s.txTypes.initiation.Load(), s.txTypes.response.Load(), s.txTypes.cookie.Load(), s.txTypes.transport.Load(), s.txTypes.other.Load(),
+				s.txDataSizes.le64.Load(), s.txDataSizes.le92.Load(), s.txDataSizes.le128.Load(), s.txDataSizes.le256.Load(), s.txDataSizes.le512.Load(), s.txDataSizes.le1024.Load(), s.txDataSizes.gt1024.Load(), s.txDataSizes.max.Load(),
 				s.turnRxPackets.Load(), s.turnRxBytes.Load(), s.turnRx92.Load(),
 				s.rxTypes.initiation.Load(), s.rxTypes.response.Load(), s.rxTypes.cookie.Load(), s.rxTypes.transport.Load(), s.rxTypes.other.Load(),
+				s.rxDataSizes.le64.Load(), s.rxDataSizes.le92.Load(), s.rxDataSizes.le128.Load(), s.rxDataSizes.le256.Load(), s.rxDataSizes.le512.Load(), s.rxDataSizes.le1024.Load(), s.rxDataSizes.gt1024.Load(), s.rxDataSizes.max.Load(),
 				s.turnRxPeerPackets.Load(), s.turnRxPeerBytes.Load(), s.turnRxSourceMismatch.Load(), s.turnRxNoPeer.Load(),
-				s.localOutPackets.Load(), s.localOutBytes.Load(), s.localOutErrors.Load())
+				s.localOutPackets.Load(), s.localOutBytes.Load(), s.localOutErrors.Load(),
+				s.turnWire.txPackets.Load(), s.turnWire.txBytes.Load(), s.turnWire.txSendIndication.Load(), s.turnWire.txChannelData.Load(), s.turnWire.txChannelBind.Load(), s.turnWire.txPermission.Load(), s.turnWire.txOther.Load(), s.turnWire.txErrors.Load(),
+				s.turnWire.rxPackets.Load(), s.turnWire.rxBytes.Load(), s.turnWire.rxDataIndication.Load(), s.turnWire.rxChannelData.Load(), s.turnWire.rxChannelBindOK.Load(), s.turnWire.rxPermissionOK.Load(), s.turnWire.rxOther.Load())
 		}
 	}
 }
@@ -243,7 +348,12 @@ func (s *stream) run(link string, peer *net.UDPAddr, udp bool, okchan chan<- str
 				c, err := dialer.DialContext(sCtx, "udp", addr)
 				if err != nil { return fmt.Errorf("TURN UDP dial failed: %w", err) }
 				defer c.Close()
-				turnConn = &connectedUDPConn{c.(*net.UDPConn)}
+				baseConn := &connectedUDPConn{c.(*net.UDPConn)}
+				if s.stats != nil {
+					turnConn = &observedTurnPacketConn{PacketConn: baseConn, stats: s.stats}
+				} else {
+					turnConn = baseConn
+				}
 			} else {
 				c, err := dialer.DialContext(sCtx, "tcp", addr)
 				if err != nil { return fmt.Errorf("TURN TCP dial failed: %w", err) }
@@ -352,6 +462,9 @@ func (s *stream) runNoDTLS(ctx context.Context, relayConn net.PacketConn, peer *
 						s.stats.turnTx92.Add(1)
 					}
 					s.stats.txTypes.add(b)
+					if len(b) >= 4 && binary.LittleEndian.Uint32(b[:4]) == 4 {
+						s.stats.txDataSizes.add(uint64(len(b)))
+					}
 				}
                 packetPool.Put(b[:cap(b)])
 
@@ -386,6 +499,9 @@ func (s *stream) runNoDTLS(ctx context.Context, relayConn net.PacketConn, peer *
 					s.stats.turnRx92.Add(1)
 				}
 				s.stats.rxTypes.add(buf[:n])
+				if n >= 4 && binary.LittleEndian.Uint32(buf[:4]) == 4 {
+					s.stats.rxDataSizes.add(uint64(n))
+				}
 			}
 
 			if from == nil || from.String() != peer.String() {
