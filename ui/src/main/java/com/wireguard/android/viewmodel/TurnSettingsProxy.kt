@@ -63,6 +63,13 @@ class TurnSettingsProxy : BaseObservable, Parcelable {
         }
 
     @get:Bindable
+    var tlsServerName: String = "mycdn.me"
+        set(value) {
+            field = value
+            notifyPropertyChanged(BR.tlsServerName)
+        }
+
+    @get:Bindable
     var localPort: String = ""
         set(value) {
             field = value
@@ -119,6 +126,7 @@ class TurnSettingsProxy : BaseObservable, Parcelable {
         streams = parcel.readString() ?: ""
         useUdp = parcel.readInt() != 0
         useTls = parcel.readInt() != 0
+        tlsServerName = parcel.readString() ?: "mycdn.me"
         localPort = parcel.readString() ?: ""
         turnIp = parcel.readString() ?: ""
         turnPort = parcel.readString() ?: ""
@@ -139,6 +147,7 @@ class TurnSettingsProxy : BaseObservable, Parcelable {
             streams = other.streams.toString()
             useUdp = other.useUdp
             useTls = other.useTls
+            tlsServerName = other.tlsServerName
             localPort = other.localPort.toString()
             turnIp = other.turnIp
             turnPort = if (other.turnPort > 0) other.turnPort.toString() else ""
@@ -158,6 +167,7 @@ class TurnSettingsProxy : BaseObservable, Parcelable {
         dest.writeString(streams)
         dest.writeInt(if (useUdp) 1 else 0)
         dest.writeInt(if (useTls) 1 else 0)
+        dest.writeString(tlsServerName)
         dest.writeString(localPort)
         dest.writeString(turnIp)
         dest.writeString(turnPort)
@@ -215,6 +225,7 @@ class TurnSettingsProxy : BaseObservable, Parcelable {
             streams = parsedStreams,
             useUdp = useUdp,
             useTls = useTls,
+            tlsServerName = tlsServerName.trim().ifBlank { "mycdn.me" },
             localPort = parsedPort,
             turnIp = turnIp.trim(),
             turnPort = parsedTurnPort,
