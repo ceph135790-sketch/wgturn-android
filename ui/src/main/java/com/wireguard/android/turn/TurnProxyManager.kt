@@ -226,9 +226,11 @@ class TurnProxyManager(private val context: Context) {
                     settings.peerType,
                     settings.streamsPerCred,
                     settings.watchdogTimeout,
-                    networkHandle
+                    networkHandle,
+                    if (settings.awgI1Configured) 1 else 0
                 )
 
+                Log.i(TAG, "AWG I1 relay verification requested: configured=${settings.awgI1Configured}")
                 val listenAddr = "127.0.0.1:${settings.localPort}"
                 if (ret == TurnBackend.WG_TURN_PROXY_SUCCESS) {
                     instance.running = true

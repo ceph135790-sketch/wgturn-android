@@ -278,7 +278,11 @@ class TunnelManager(
         try {
             val backend = getBackend()
             var configToUse = tunnel.getConfigAsync()
-            val turn = tunnel.turnSettings
+            // The persisted TURN settings do not own AWG fields. Derive I1 presence from
+            // the source tunnel config on every start so a stale JSON snapshot cannot hide it.
+            val turn = tunnel.turnSettings?.copy(
+                awgI1Configured = configToUse.`interface`.specialJunkI1.isPresent
+            )
             val turnEnabled = turn != null && turn.enabled
             
             // Determine if TURN should be started before WireGuard activation.

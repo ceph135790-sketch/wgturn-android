@@ -56,7 +56,9 @@ object TurnConfigProcessor {
     fun extractTurnSettings(config: Config): TurnSettings? {
         for (peer in config.peers) {
             val settings = TurnSettings.fromComments(peer.extraLines)
-            if (settings != null) return settings
+            if (settings != null) {
+                return settings.copy(awgI1Configured = config.`interface`.specialJunkI1.isPresent)
+            }
         }
         return null
     }
@@ -74,6 +76,7 @@ object TurnConfigProcessor {
         ifaceBuilder.setKeyPair(iface.keyPair)
         ifaceBuilder.excludeApplications(iface.excludedApplications)
         ifaceBuilder.includeApplications(iface.includedApplications)
+        copyAwgInterfaceSettings(iface, ifaceBuilder)
 
         try {
             ifaceBuilder.setListenPort(iface.listenPort.orElse(0))
@@ -114,5 +117,40 @@ object TurnConfigProcessor {
             builder.addPeer(peerBuilder.build())
         }
         return builder.build()
+    }
+
+    /**
+     * TURN requires a rebuilt Interface to override MTU, but AWG settings must remain intact.
+     * In particular, I1 is emitted as a separate first UDP datagram by AmneziaWG-Go.
+     */
+    private fun copyAwgInterfaceSettings(
+        source: com.wireguard.config.Interface,
+        destination: com.wireguard.config.Interface.Builder
+    ) {
+        source.junkPacketCount.ifPresent { destination.setJunkPacketCount(it) }
+        source.junkPacketMinSize.ifPresent { destination.setJunkPacketMinSize(it) }
+        source.junkPacketMaxSize.ifPresent { destination.setJunkPacketMaxSize(it) }
+        source.initPacketJunkSize.ifPresent { destination.setInitPacketJunkSize(it) }
+        source.responsePacketJunkSize.ifPresent { destination.setResponsePacketJunkSize(it) }
+        source.cookieReplyPacketJunkSize.ifPresent { destination.setCookieReplyPacketJunkSize(it) }
+        source.transportPacketJunkSize.ifPresent { destination.setTransportPacketJunkSize(it) }
+        source.initPacketMagicHeader.ifPresent { destination.setInitPacketMagicHeader(it) }
+        source.responsePacketMagicHeader.ifPresent { destination.setResponsePacketMagicHeader(it) }
+        source.underloadPacketMagicHeader.ifPresent { destination.setUnderloadPacketMagicHeader(it) }
+        source.transportPacketMagicHeader.ifPresent { destination.setTransportPacketMagicHeader(it) }
+        source.specialJunkI1.ifPresent { destination.setSpecialJunkI1(it) }
+        source.specialJunkI2.ifPresent { destination.setSpecialJunkI2(it) }
+        source.specialJunkI3.ifPresent { destination.setSpecialJunkI3(it) }
+        source.specialJunkI4.ifPresent { destination.setSpecialJunkI4(it) }
+        source.specialJunkI5.ifPresent { destination.setSpecialJunkI5(it) }
+        source.headerProtectionKey.ifPresent { destination.setHeaderProtectionKey(it) }
+        source.contentPaddingAddition.ifPresent { destination.setContentPaddingAddition(it) }
+        source.rekeyAfterTime.ifPresent { destination.setRekeyAfterTime(it) }
+        source.rekeyTimeout.ifPresent { destination.setRekeyTimeout(it) }
+        source.rejectAfterTime.ifPresent { destination.setRejectAfterTime(it) }
+        source.keepaliveTimeout.ifPresent { destination.setKeepaliveTimeout(it) }
+        source.maxHandshakeAttempts.ifPresent { destination.setMaxHandshakeAttempts(it) }
+        source.randomTrailers.ifPresent { destination.setRandomTrailers(it) }
+        source.disableCookies.ifPresent { destination.setDisableCookies(it) }
     }
 }

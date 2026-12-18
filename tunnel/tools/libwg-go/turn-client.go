@@ -16,6 +16,7 @@ import "C"
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/binary"
 	"fmt"
@@ -170,6 +171,17 @@ func (c *packetSizeCounters) add(size uint64) {
 		old := c.max.Load()
 		if size <= old || c.max.CompareAndSwap(old, size) { break }
 	}
+}
+
+// logI1Packet records I1 datagram metadata without dumping the full payload.
+func logI1Packet(stage string, streamID int, endpoint string, packet []byte, detail string) {
+	digest := sha256.Sum256(packet)
+	prefixLen := len(packet)
+	if prefixLen > 16 {
+		prefixLen = 16
+	}
+	turnLog("[AWG][I1][%s] stream=%d endpoint=%s bytes=%d prefix=%x sha256=%x%s",
+		stage, streamID, endpoint, len(packet), packet[:prefixLen], digest, detail)
 }
 
 // turnWireCounters observes only outer TURN framing, never packet payloads.
@@ -458,6 +470,10 @@ func (s *turnTLSStreamCounters) recordTURNFrame(outbound, channelData bool, meth
 }
 
 type noDtlsStats struct {
+	i1Expected atomic.Bool
+	i1LocalSeen atomic.Bool
+	i1TxPending atomic.Bool
+
 	localInPackets atomic.Uint64
 	localInBytes   atomic.Uint64
 	queuePackets   atomic.Uint64
@@ -707,7 +723,22 @@ func (s *stream) runNoDTLS(ctx context.Context, relayConn net.PacketConn, peer *
 			select {
 			case <-sCtx.Done(): return
 			case b := <-s.in:
-                n, err := relayConn.WriteTo(b, peer)
+				isI1 := s.stats != nil && s.stats.i1TxPending.CompareAndSwap(true, false)
+				if isI1 {
+					logI1Packet("TX_ATTEMPT", s.id, peer.String(), b, "")
+				}
+				n, err := relayConn.WriteTo(b, peer)
+				if isI1 {
+					if err != nil {
+						logI1Packet("TX_ERROR", s.id, peer.String(), b, fmt.Sprintf(" error=%v", err))
+					} else {
+						stage := "TX_OK"
+						if n != len(b) {
+							stage = "TX_SHORT_WRITE"
+						}
+						logI1Packet(stage, s.id, peer.String(), b, fmt.Sprintf(" written=%d/%d", n, len(b)))
+					}
+				}
 				if err == nil && s.stats != nil {
 					s.stats.turnTxPackets.Add(1)
 					s.stats.turnTxBytes.Add(uint64(n))
@@ -974,7 +1005,7 @@ var turnMutex sync.Mutex
 // Global credentials function for mode selection (set by wgTurnProxyStart)
 var globalGetCreds getCredsFunc
 //export wgTurnProxyStart
-func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int, udp C.int, useTLSC C.int, tlsServerNameC *C.char, listenAddrC *C.char, turnIpC *C.char, turnPortC C.int, peerTypeC *C.char, streamsPerCredC C.int, watchdogTimeoutC C.int, networkHandleC C.longlong) int32 {
+func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int, udp C.int, useTLSC C.int, tlsServerNameC *C.char, listenAddrC *C.char, turnIpC *C.char, turnPortC C.int, peerTypeC *C.char, streamsPerCredC C.int, watchdogTimeoutC C.int, networkHandleC C.longlong, awgI1ConfiguredC C.int) int32 {
 	// Force initialization of resolver and HTTP client with current environment
 	wgNotifyNetworkChange()
 
@@ -1053,6 +1084,8 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	var proxyStats *noDtlsStats
 	if mode == "vk_teams" && peerType == "wireguard" {
 		proxyStats = &noDtlsStats{}
+		proxyStats.i1Expected.Store(awgI1ConfiguredC != 0)
+		turnLog("[PROXY][AWG][I1] relay verification configured=%t", awgI1ConfiguredC != 0)
 		go proxyStats.logLoop(ctx)
 	}
 
@@ -1080,6 +1113,14 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	} else {
 		peer, err = net.ResolveUDPAddr("udp", peerAddr)
 		if err != nil { return -1 }
+	}
+
+	if proxyStats != nil {
+		if proxyStats.i1Expected.Load() {
+			turnLog("[PROXY][AWG][I1] I1 is configured; first local UDP datagram will be traced to Proton endpoint %s", peer.String())
+		} else {
+			turnLog("[PROXY][AWG][I1] I1 is not configured; I1 TX tracing disabled for endpoint %s", peer.String())
+		}
 	}
 
 	// The link value selects the matching credential namespace.
@@ -1136,6 +1177,20 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 				proxyStats.localInBytes.Add(uint64(nRead))
 			}
 
+			// I1 is emitted as the first separate UDP datagram in AWG-Go's
+			// handshake SendBuffers sequence. Track it through relay TX.
+			i1Candidate := false
+			if proxyStats != nil && proxyStats.i1Expected.Load() &&
+				proxyStats.i1LocalSeen.CompareAndSwap(false, true) {
+				i1Candidate = true
+				proxyStats.i1TxPending.Store(true)
+				source := "unknown"
+				if addr != nil {
+					source = addr.String()
+				}
+				logI1Packet("LOCAL_RX", -1, source, b[:nRead], "")
+			}
+
 			// Round-Robin selection
 			lastUsed = (lastUsed + 1) % nStreams
 
@@ -1151,6 +1206,10 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
             if s == nil {
 				if proxyStats != nil {
 					proxyStats.queueDropNoStream.Add(1)
+				}
+				if i1Candidate {
+					proxyStats.i1TxPending.Store(false)
+					logI1Packet("DROP_NO_READY_STREAM", -1, peer.String(), b[:nRead], "")
 				}
                 packetPool.Put(b[:cap(b)])
             	continue
@@ -1168,6 +1227,10 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 			default:
 				if proxyStats != nil {
 					proxyStats.queueDropFull.Add(1)
+				}
+				if i1Candidate {
+					proxyStats.i1TxPending.Store(false)
+					logI1Packet("DROP_QUEUE_FULL", s.id, peer.String(), b[:nRead], "")
 				}
                 packetPool.Put(b[:cap(b)])
 			}

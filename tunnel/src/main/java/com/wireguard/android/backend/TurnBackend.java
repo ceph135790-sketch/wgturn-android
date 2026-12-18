@@ -159,6 +159,7 @@ public final class TurnBackend {
      * @param streamsPerCred Number of streams sharing one TURN credential cache
      * @param watchdogTimeout DTLS watchdog timeout in seconds, 0 to disable
      * @param networkHandle Android network handle for socket binding
+     * @param awgI1Configured Whether the active WireGuard config contains an AWG I1 packet
      * @return 0 on success, -1 on generic failure, -9000 when VK reports that the call link expired
      */
     public static native int wgTurnProxyStart(
@@ -175,7 +176,8 @@ public final class TurnBackend {
             String peerType,
             int streamsPerCred,
             int watchdogTimeout,
-            long networkHandle
+            long networkHandle,
+            int awgI1Configured
     );
     public static native void wgTurnProxyStop();
     public static native void wgNotifyNetworkChange();

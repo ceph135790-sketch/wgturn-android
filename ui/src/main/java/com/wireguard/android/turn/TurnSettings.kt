@@ -24,6 +24,8 @@ data class TurnSettings(
     val watchdogTimeout: Int = 0,
     val useTls: Boolean = false,
     val tlsServerName: String = "mycdn.me",
+    /** Runtime diagnostic hint; derived from the config and not persisted. */
+    val awgI1Configured: Boolean = false,
 ) {
     fun toComments(): List<String> {
         val lines = mutableListOf(
