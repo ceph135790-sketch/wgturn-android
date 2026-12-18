@@ -5,7 +5,6 @@ package com.wireguard.android.turn
 
 import com.wireguard.config.Config
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.BufferedReader
@@ -33,9 +32,8 @@ class TurnConfigProcessorTest {
         """.trimIndent()
 
         val config = Config.parse(BufferedReader(StringReader(source)))
-        val settings = TurnConfigProcessor.extractTurnSettings(config)
-        assertNotNull(settings)
-        assertTrue(settings!!.awgI1Configured)
+        val settings = requireNotNull(TurnConfigProcessor.extractTurnSettings(config))
+        assertTrue(settings.awgI1Configured)
 
         val activeConfig = TurnConfigProcessor.modifyConfigForActiveTurn(config, settings)
         assertEquals("<b 01020304>", activeConfig.`interface`.specialJunkI1.orElse(null))
