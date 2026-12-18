@@ -22,6 +22,7 @@ data class TurnSettings(
     val peerType: String = "proxy_v2",  // "proxy_v2", "proxy_v1", "wireguard"
     val streamsPerCred: Int = 4,
     val watchdogTimeout: Int = 0,
+    val useTls: Boolean = false,
 ) {
     fun toComments(): List<String> {
         val lines = mutableListOf(
@@ -29,6 +30,7 @@ data class TurnSettings(
             "# [Peer] TURN extensions",
             "#@wgt:EnableTURN = $enabled",
             "#@wgt:UseUDP = $useUdp",
+            "#@wgt:UseTLS = $useTls",
             "#@wgt:IPPort = $peer",
             "#@wgt:VKLink = $vkLink",
             "#@wgt:Mode = $mode",
@@ -51,6 +53,7 @@ data class TurnSettings(
             var mode = "vk_link"
             var streams = 4
             var useUdp = false
+            var useTls = false
             var localPort = 9000
             var turnIp = ""
             var turnPort = 0
@@ -71,6 +74,7 @@ data class TurnSettings(
                 when (key) {
                     "enableturn" -> enabled = value.toBoolean()
                     "useudp" -> useUdp = value.toBoolean()
+                    "usetls" -> useTls = value.toBoolean()
                     "ipport" -> peer = value
                     "vklink" -> vkLink = value
                     "mode" -> mode = value
@@ -90,7 +94,7 @@ data class TurnSettings(
                 peerType = if (noDtlsLegacy) "wireguard" else "proxy_v2"
             }
 
-            return if (foundAny) TurnSettings(enabled, peer, vkLink, mode, streams, useUdp, localPort, turnIp, turnPort, peerType, streamsPerCred, watchdogTimeout) else null
+            return if (foundAny) TurnSettings(enabled, peer, vkLink, mode, streams, useUdp, localPort, turnIp, turnPort, peerType, streamsPerCred, watchdogTimeout, useTls) else null
         }
 
         fun validate(settings: TurnSettings): TurnSettings {
@@ -104,6 +108,11 @@ data class TurnSettings(
             require(settings.streams in 1..16) { "Streams must be between 1 and 16" }
             require(settings.localPort in 1..65535) { "Local port must be between 1 and 65535" }
             require(settings.peerType in listOf("proxy_v2", "proxy_v1", "wireguard")) { "Invalid peer type: ${settings.peerType}" }
+            if (settings.useTls) {
+                require(settings.mode == "vk_teams") { "TLS transport is currently supported only for VK Teams" }
+                require(settings.peerType == "wireguard") { "Experimental TLS transport currently requires WireGuard peer type" }
+                require(!settings.useUdp) { "UseTLS and UseUDP cannot both be enabled" }
+            }
             require(settings.streamsPerCred in 1..16) { "Streams per credentials must be between 1 and 16" }
 
             if (settings.turnPort != 0) {
