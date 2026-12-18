@@ -88,7 +88,12 @@ type stream struct {
 	stats     *noDtlsStats
 }
 
-const iPacketBuffMaxSize = 2048;
+const iPacketBuffMaxSize = 2048
+
+// VK Teams TURN endpoints were verified to accept TURN over TLS on their
+// advertised host:port. Use a certificate SAN-covered DNS name for SNI and
+// normal x509 hostname verification; never disable certificate validation.
+const vkTeamsTLSServerName = "mycdn.me"
 
 var packetPool = sync.Pool{
     New: func() interface{} {
@@ -295,7 +300,7 @@ func (s *noDtlsStats) logLoop(ctx context.Context) {
 	}
 }
 
-func (s *stream) run(link string, peer *net.UDPAddr, udp bool, okchan chan<- struct{}, turnIp string, turnPort int, peerType string) {
+func (s *stream) run(link string, peer *net.UDPAddr, udp bool, useTLS bool, okchan chan<- struct{}, turnIp string, turnPort int, peerType string) {
 	for {
 		select {
 		case <-s.ctx.Done(): return
@@ -344,7 +349,25 @@ func (s *stream) run(link string, peer *net.UDPAddr, udp bool, okchan chan<- str
 				Control: protectControl,
 			}
 			var turnConn net.PacketConn
-			if udp {
+			if useTLS {
+				c, err := dialer.DialContext(sCtx, "tcp", addr)
+				if err != nil {
+					return fmt.Errorf("TURN TLS/TCP dial failed: %w", err)
+				}
+				tlsConn := tls.Client(c, &tls.Config{
+					ServerName: vkTeamsTLSServerName,
+					MinVersion: tls.VersionTLS12,
+					MaxVersion: tls.VersionTLS12,
+				})
+				if err := tlsConn.HandshakeContext(sCtx); err != nil {
+					_ = c.Close()
+					return fmt.Errorf("TURN TLS handshake failed: %w", err)
+				}
+				defer tlsConn.Close()
+				turnLog("[STREAM %d] [VK Teams] TURN TLS connected (version=TLS 1.2, SNI=%s, certificate verification=enabled)",
+					s.id, vkTeamsTLSServerName)
+				turnConn = turn.NewSTUNConn(tlsConn)
+			} else if udp {
 				c, err := dialer.DialContext(sCtx, "udp", addr)
 				if err != nil { return fmt.Errorf("TURN UDP dial failed: %w", err) }
 				defer c.Close()
@@ -725,7 +748,7 @@ var turnMutex sync.Mutex
 // Global credentials function for mode selection (set by wgTurnProxyStart)
 var globalGetCreds getCredsFunc
 //export wgTurnProxyStart
-func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int, udp C.int, listenAddrC *C.char, turnIpC *C.char, turnPortC C.int, peerTypeC *C.char, streamsPerCredC C.int, watchdogTimeoutC C.int, networkHandleC C.longlong) int32 {
+func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int, udp C.int, useTLSC C.int, listenAddrC *C.char, turnIpC *C.char, turnPortC C.int, peerTypeC *C.char, streamsPerCredC C.int, watchdogTimeoutC C.int, networkHandleC C.longlong) int32 {
 	// Force initialization of resolver and HTTP client with current environment
 	wgNotifyNetworkChange()
 
@@ -746,16 +769,22 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	turnIp := C.GoString(turnIpC)
 	turnPort := int(turnPortC)
 	peerType := C.GoString(peerTypeC)
+	useTLS := useTLSC != 0
 	streamsPerCred = int(streamsPerCredC)
 	watchdogTimeout := int(watchdogTimeoutC)
 	networkHandle := int64(networkHandleC)
 
-	turnLog("[PROXY] Hub starting on %s (streams=%d, mode=%s, peerType=%s, streamsPerCred=%d, watchdogTimeout=%d, networkHandle=%d)", listenAddr, int(n), mode, peerType, streamsPerCred, watchdogTimeout, networkHandle)
+	turnLog("[PROXY] Hub starting on %s (streams=%d, mode=%s, peerType=%s, streamsPerCred=%d, watchdogTimeout=%d, networkHandle=%d, tls=%t)", listenAddr, int(n), mode, peerType, streamsPerCred, watchdogTimeout, networkHandle, useTLS)
 	turnMutex.Lock()
 	if currentTurnCancel != nil { currentTurnCancel() }
 	ctx, cancel := context.WithCancel(context.Background())
 	currentTurnCancel = cancel
 	turnMutex.Unlock()
+
+	if useTLS && (mode != "vk_teams" || peerType != "wireguard" || udp != 0) {
+		turnLog("[PROXY] Rejecting invalid experimental TLS settings (VK Teams + WireGuard + TCP selection required)")
+		return -1
+	}
 
 	// Setup credentials function based on mode. The packet relay below remains
 	// independent from the selected credential provider.
@@ -847,7 +876,7 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	streams := make([]*stream, int(n))
 	for i := 0; i < int(n); i++ {
 		streams[i] = &stream{ctx: ctx, id: i, in: make(chan []byte, 512), out: lc, sessionID: sessionID, cert: &cert, watchdogTimeout: watchdogTimeout, stats: proxyStats}
-		go streams[i].run(link, peer, udp != 0, ok, turnIp, turnPort, peerType)
+		go streams[i].run(link, peer, udp != 0, useTLS, ok, turnIp, turnPort, peerType)
 		time.Sleep(200 * time.Millisecond)
 	}
 
