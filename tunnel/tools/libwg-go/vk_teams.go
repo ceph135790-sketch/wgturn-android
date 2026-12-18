@@ -93,7 +93,7 @@ var (
 // getVkTeamsCredsCached returns credentials for the selected TURN transport.
 // The cache is process-local; guest tokens and TURN passwords are never written
 // to disk. A single mutex serializes minting across all streams.
-func getVkTeamsCredsCached(ctx context.Context, streamID int, useUDP bool) (string, string, string, error) {
+func getVkTeamsCredsCached(ctx context.Context, streamID int, useUDP bool, useTLS bool) (string, string, string, error) {
 	cacheID := getCacheID(streamID)
 	vkTeamsCredentialsCache.Lock()
 	defer vkTeamsCredentialsCache.Unlock()
@@ -105,7 +105,7 @@ func getVkTeamsCredsCached(ctx context.Context, streamID int, useUDP bool) (stri
 	now := time.Now()
 	if cached, ok := vkTeamsCredentialsCache.entries[cacheID]; ok {
 		if now.Before(cached.ExpiresAt) {
-			addr, err := vkTeamsSelectServer(ctx, cached.URLs, useUDP)
+			addr, err := vkTeamsSelectServerForTransport(ctx, cached.URLs, useUDP, useTLS)
 			if err != nil {
 				turnLog("[STREAM %d] [VK Teams] Кэш действителен ещё %v, но нет совместимого TURN endpoint: %v",
 					streamID, time.Until(cached.ExpiresAt).Truncate(time.Minute), err)
@@ -146,14 +146,14 @@ func getVkTeamsCredsCached(ctx context.Context, streamID int, useUDP bool) (stri
 			vkTeamsCredentialsCache.entries[cacheID] = creds
 			turnLog("[STREAM %d] [VK Teams] Credentials saved in memory (group=%d, URLs=%d, lifetime ~%v)",
 				streamID, cacheID, len(creds.URLs), time.Until(creds.ExpiresAt).Truncate(time.Minute))
-			addr, selectErr := vkTeamsSelectServer(ctx, creds.URLs, useUDP)
+			addr, selectErr := vkTeamsSelectServerForTransport(ctx, creds.URLs, useUDP, useTLS)
 			if selectErr != nil {
 				turnLog("[STREAM %d] [VK Teams] No endpoint for selected transport (%s): %v",
-					streamID, vkTeamsTransportName(useUDP), selectErr)
+					streamID, vkTeamsTransportLabel(useUDP, useTLS), selectErr)
 				return "", "", "", selectErr
 			}
 			turnLog("[STREAM %d] [VK Teams] Selected TURN endpoint %s (%s)",
-				streamID, addr, vkTeamsTransportName(useUDP))
+				streamID, addr, vkTeamsTransportLabel(useUDP, useTLS))
 			return creds.Username, creds.Password, addr, nil
 		}
 
@@ -480,15 +480,25 @@ func vkTeamsExpiry(username, serverDate string, now time.Time) time.Time {
 }
 
 func vkTeamsSelectServer(ctx context.Context, urls []string, useUDP bool) (string, error) {
-	wantTransport := "tcp"
-	if useUDP {
-		wantTransport = "udp"
-	}
-	endpoints, err := vkteamsutil.ParseTURNURLs(urls, wantTransport)
-	if err != nil {
-		if wantTransport == "tcp" && strings.Contains(err.Error(), "no TURN/TCP URL") {
+	return vkTeamsSelectServerForTransport(ctx, urls, useUDP, false)
+}
+
+func vkTeamsSelectServerForTransport(ctx context.Context, urls []string, useUDP bool, useTLS bool) (string, error) {
+	var endpoints []vkteamsutil.Endpoint
+	var err error
+	if useTLS {
+		endpoints, err = vkteamsutil.ParseTURNURLsTLS(urls)
+	} else {
+		wantTransport := "tcp"
+		if useUDP {
+			wantTransport = "udp"
+		}
+		endpoints, err = vkteamsutil.ParseTURNURLs(urls, wantTransport)
+		if err != nil && wantTransport == "tcp" && strings.Contains(err.Error(), "no TURN/TCP URL") {
 			return "", fmt.Errorf("VK Teams не вернул TURN/TCP URL; включите UseUDP")
 		}
+	}
+	if err != nil {
 		return "", fmt.Errorf("VK Teams: %w", err)
 	}
 
@@ -523,6 +533,13 @@ func vkTeamsTransportName(useUDP bool) string {
 		return "UDP"
 	}
 	return "TCP"
+}
+
+func vkTeamsTransportLabel(useUDP bool, useTLS bool) string {
+	if useTLS {
+		return "TLS/TCP"
+	}
+	return vkTeamsTransportName(useUDP)
 }
 
 func vkTeamsFind(node interface{}, key string) interface{} {
