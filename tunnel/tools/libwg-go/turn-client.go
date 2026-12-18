@@ -142,7 +142,11 @@ func (s *stream) run(link string, peer *net.UDPAddr, udp bool, okchan chan<- str
 				turnLog("[STREAM %d] Using custom TURN port: %s", s.id, addr)
 			}
 
-			turnLog("[STREAM %d] Dialing TURN server %s...", s.id, addr)
+			if link == vkTeamsLinkPlaceholder {
+				turnLog("[STREAM %d] [VK Teams] Dialing TURN server %s (%s)...", s.id, addr, vkTeamsTransportName(udp))
+			} else {
+				turnLog("[STREAM %d] Dialing TURN server %s...", s.id, addr)
+			}
 			// addr is already resolved during credential fetch via cascading DNS, so use DialContext without Resolver
 			dialer := &net.Dialer{
 				Timeout: 30 * time.Second,
@@ -170,13 +174,20 @@ func (s *stream) run(link string, peer *net.UDPAddr, udp bool, okchan chan<- str
 			if err := client.Listen(); err != nil {
 				// Check if this is an authentication error (stale credentials)
 				if isAuthError(err) {
-					handleAuthError(s.id)
+					if link == vkTeamsLinkPlaceholder {
+						invalidateVkTeamsCredentials(s.id)
+					} else {
+						handleAuthError(s.id)
+					}
+				}
+				if link == vkTeamsLinkPlaceholder {
+					turnLog("[STREAM %d] [VK Teams] TURN Listen failed: %v", s.id, err)
 				}
 				return fmt.Errorf("TURN listen failed: %w", err)
 			}
 
 			if link == vkTeamsLinkPlaceholder {
-				turnLog("[STREAM %d] [VK Teams] Sending TURN Allocate request...", s.id)
+				turnLog("[STREAM %d] [VK Teams] TURN Listen succeeded; sending Allocate request...", s.id)
 			} else {
 				turnLog("[STREAM %d] Requesting TURN allocation...", s.id)
 			}
@@ -184,7 +195,14 @@ func (s *stream) run(link string, peer *net.UDPAddr, udp bool, okchan chan<- str
 			if err != nil {
 				// Check if this is an authentication error (stale credentials)
 				if isAuthError(err) {
-					handleAuthError(s.id)
+					if link == vkTeamsLinkPlaceholder {
+						invalidateVkTeamsCredentials(s.id)
+					} else {
+						handleAuthError(s.id)
+					}
+				}
+				if link == vkTeamsLinkPlaceholder {
+					turnLog("[STREAM %d] [VK Teams] TURN Allocate failed: %v", s.id, err)
 				}
 				return fmt.Errorf("TURN allocation failed: %w", err)
 			}
@@ -208,7 +226,11 @@ func (s *stream) run(link string, peer *net.UDPAddr, udp bool, okchan chan<- str
 		}()
 
 		if err != nil && s.ctx.Err() == nil {
-			turnLog("[STREAM %d] Error: %v. Reconnecting in 1s...", s.id, err)
+			if link == vkTeamsLinkPlaceholder {
+				turnLog("[STREAM %d] [VK Teams] Session error: %v; reconnecting in 1s...", s.id, err)
+			} else {
+				turnLog("[STREAM %d] Error: %v. Reconnecting in 1s...", s.id, err)
+			}
 			select {
 			case <-s.ctx.Done():
 				return
