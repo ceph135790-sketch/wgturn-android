@@ -806,10 +806,14 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 		}
 	case "vk_teams":
 		useUDP := udp != 0
+		transportName := vkTeamsTransportName(useUDP)
+		if useTLS {
+			transportName = "TLS/TCP"
+		}
 		turnLog("[PROXY] [VK Teams] Guest credential mode selected (TURN transport=%s, peerType=%s)",
-			vkTeamsTransportName(useUDP), peerType)
+			transportName, peerType)
 		globalGetCreds = func(ctx context.Context, _ string, streamID int) (string, string, string, error) {
-			return getVkTeamsCredsCached(ctx, streamID, useUDP)
+			return getVkTeamsCredsCached(ctx, streamID, useUDP, useTLS)
 		}
 	default:
 		turnLog("[PROXY] Using VK Link credential mode")
