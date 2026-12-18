@@ -45,8 +45,10 @@ public class AmneziaWGConfigTest {
         assertTrue(uapi.contains("jmax=50\n"));
         assertTrue(uapi.contains("s1=12\n"));
         assertTrue(uapi.contains("s4=15\n"));
-        assertTrue(uapi.contains("h1=111111111\n"));
-        assertTrue(uapi.contains("h4=444444444\n"));
+        assertEquals("111111111", config.getInterface().getInitPacketMagicHeader().orElse(null));
+        assertTrue("H1 UAPI missing, got: " + uapi, uapi.contains("h1=111111111\n"));
+        assertEquals("444444444", config.getInterface().getTransportPacketMagicHeader().orElse(null));
+        assertTrue("H4 UAPI missing, got: " + uapi, uapi.contains("h4=444444444\n"));
         assertTrue(uapi.contains("i1=<b 01020304>\n"));
         assertTrue(uapi.contains("i2=<t><r 8>\n"));
         assertTrue(uapi.contains("i3=<rc 6>\n"));
