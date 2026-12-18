@@ -484,8 +484,8 @@ type noDtlsStats struct {
 	localOutBytes   atomic.Uint64
 	localOutErrors  atomic.Uint64
 
-	txDataSizes packetSizeCounters
-	rxDataSizes packetSizeCounters
+	txPacketSizes packetSizeCounters
+	rxPacketSizes packetSizeCounters
 	turnWire turnWireCounters
 	tlsStream turnTLSStreamCounters
 }
@@ -500,16 +500,16 @@ func (s *noDtlsStats) logLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			turnLog("[PROXY] [VK Teams][RXTX] local_in=%d/%dB queued=%d/%dB drop_no_stream=%d drop_queue_full=%d TURN_TX=%d/%dB TXerr=%d TX_92B=%d TX_wg{init=%d,resp=%d,cookie=%d,data=%d,other=%d} TX_data_len{le64=%d,le92=%d,le128=%d,le256=%d,le512=%d,le1024=%d,gt1024=%d,max=%d} TURN_RX=%d/%dB RX_92B=%d RX_wg{init=%d,resp=%d,cookie=%d,data=%d,other=%d} RX_data_len{le64=%d,le92=%d,le128=%d,le256=%d,le512=%d,le1024=%d,gt1024=%d,max=%d} peer_match=%d/%dB src_mismatch=%d no_peer=%d local_out=%d/%dB out_err=%d TURN_WIRE_TX=%d/%dB{send_ind=%d,channel_data=%d,channel_bind=%d,permission=%d,other=%d,err=%d} TURN_WIRE_RX=%d/%dB{data_ind=%d,channel_data=%d,bind_ok=%d,permission_ok=%d,other=%d}",
+			turnLog("[PROXY] [VK Teams][RXTX] local_in=%d/%dB queued=%d/%dB drop_no_stream=%d drop_queue_full=%d TURN_TX=%d/%dB TXerr=%d TX_92B=%d TX_wg{init=%d,resp=%d,cookie=%d,data=%d,other=%d} TX_packet_len{le64=%d,le92=%d,le128=%d,le256=%d,le512=%d,le1024=%d,gt1024=%d,max=%d} TURN_RX=%d/%dB RX_92B=%d RX_wg{init=%d,resp=%d,cookie=%d,data=%d,other=%d} RX_packet_len{le64=%d,le92=%d,le128=%d,le256=%d,le512=%d,le1024=%d,gt1024=%d,max=%d} peer_match=%d/%dB src_mismatch=%d no_peer=%d local_out=%d/%dB out_err=%d TURN_WIRE_TX=%d/%dB{send_ind=%d,channel_data=%d,channel_bind=%d,permission=%d,other=%d,err=%d} TURN_WIRE_RX=%d/%dB{data_ind=%d,channel_data=%d,bind_ok=%d,permission_ok=%d,other=%d}",
 				s.localInPackets.Load(), s.localInBytes.Load(),
 				s.queuePackets.Load(), s.queueBytes.Load(),
 				s.queueDropNoStream.Load(), s.queueDropFull.Load(),
 				s.turnTxPackets.Load(), s.turnTxBytes.Load(), s.turnTxErrors.Load(), s.turnTx92.Load(),
 				s.txTypes.initiation.Load(), s.txTypes.response.Load(), s.txTypes.cookie.Load(), s.txTypes.transport.Load(), s.txTypes.other.Load(),
-				s.txDataSizes.le64.Load(), s.txDataSizes.le92.Load(), s.txDataSizes.le128.Load(), s.txDataSizes.le256.Load(), s.txDataSizes.le512.Load(), s.txDataSizes.le1024.Load(), s.txDataSizes.gt1024.Load(), s.txDataSizes.max.Load(),
+				s.txPacketSizes.le64.Load(), s.txPacketSizes.le92.Load(), s.txPacketSizes.le128.Load(), s.txPacketSizes.le256.Load(), s.txPacketSizes.le512.Load(), s.txPacketSizes.le1024.Load(), s.txPacketSizes.gt1024.Load(), s.txPacketSizes.max.Load(),
 				s.turnRxPackets.Load(), s.turnRxBytes.Load(), s.turnRx92.Load(),
 				s.rxTypes.initiation.Load(), s.rxTypes.response.Load(), s.rxTypes.cookie.Load(), s.rxTypes.transport.Load(), s.rxTypes.other.Load(),
-				s.rxDataSizes.le64.Load(), s.rxDataSizes.le92.Load(), s.rxDataSizes.le128.Load(), s.rxDataSizes.le256.Load(), s.rxDataSizes.le512.Load(), s.rxDataSizes.le1024.Load(), s.rxDataSizes.gt1024.Load(), s.rxDataSizes.max.Load(),
+				s.rxPacketSizes.le64.Load(), s.rxPacketSizes.le92.Load(), s.rxPacketSizes.le128.Load(), s.rxPacketSizes.le256.Load(), s.rxPacketSizes.le512.Load(), s.rxPacketSizes.le1024.Load(), s.rxPacketSizes.gt1024.Load(), s.rxPacketSizes.max.Load(),
 				s.turnRxPeerPackets.Load(), s.turnRxPeerBytes.Load(), s.turnRxSourceMismatch.Load(), s.turnRxNoPeer.Load(),
 				s.localOutPackets.Load(), s.localOutBytes.Load(), s.localOutErrors.Load(),
 				s.turnWire.txPackets.Load(), s.turnWire.txBytes.Load(), s.turnWire.txSendIndication.Load(), s.turnWire.txChannelData.Load(), s.turnWire.txChannelBind.Load(), s.turnWire.txPermission.Load(), s.turnWire.txOther.Load(), s.turnWire.txErrors.Load(),
@@ -715,7 +715,7 @@ func (s *stream) runNoDTLS(ctx context.Context, relayConn net.PacketConn, peer *
 						s.stats.turnTx92.Add(1)
 					}
 					s.stats.txTypes.add(b)
-					 s.stats.txDataSizes.add(uint64(len(b)))
+					s.stats.txPacketSizes.add(uint64(len(b)))
 				}
                 packetPool.Put(b[:cap(b)])
 
@@ -750,7 +750,7 @@ func (s *stream) runNoDTLS(ctx context.Context, relayConn net.PacketConn, peer *
 					s.stats.turnRx92.Add(1)
 				}
 				s.stats.rxTypes.add(buf[:n])
-				 s.stats.rxDataSizes.add(uint64(n))
+				 s.stats.rxPacketSizes.add(uint64(n))
 			}
 
 			if from == nil || from.String() != peer.String() {

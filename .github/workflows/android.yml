@@ -43,7 +43,7 @@ jobs:
       run: chmod +x gradlew
 
     - name: Build with Gradle
-      run: ./gradlew :ui:assembleRelease --stacktrace
+      run: ./gradlew :tunnel:testReleaseUnitTest :ui:assembleRelease --stacktrace
 
     - name: Get version from gradle.properties
       id: version
