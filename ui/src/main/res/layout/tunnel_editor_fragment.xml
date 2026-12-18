@@ -457,7 +457,7 @@
                             android:text="@string/turn_use_tls"
                             android:visibility="@{config.turn.mode.equals(`vk_teams`) ? android.view.View.VISIBLE : android.view.View.GONE}"
                             app:layout_constraintStart_toStartOf="parent"
-                            app:layout_constraintTop_toBottomOf="@id/turn_tls_switch" />
+                            app:layout_constraintTop_toBottomOf="@id/turn_udp_switch" />
 
                         <!-- ===== Advanced Settings Section ===== -->
                         <com.google.android.material.button.MaterialButton
@@ -470,7 +470,7 @@
                             android:text="@string/turn_advanced"
                             app:icon="@{config.turn.advancedExpanded ? @drawable/ic_action_expand_less : @drawable/ic_action_expand_more}"
                             app:layout_constraintStart_toStartOf="parent"
-                            app:layout_constraintTop_toBottomOf="@id/turn_udp_switch" />
+                            app:layout_constraintTop_toBottomOf="@id/turn_tls_switch" />
 
                         <LinearLayout
                             android:id="@+id/turn_advanced_layout"
