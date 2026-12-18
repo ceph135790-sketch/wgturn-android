@@ -97,7 +97,8 @@ data class TurnSettings(
             if (!settings.enabled) return settings
 
             require(settings.peer.isNotBlank()) { "TURN peer is empty" }
-            if (settings.mode != "wb") {
+            require(settings.mode in listOf("vk_link", "wb", "vk_teams")) { "Invalid TURN mode: ${settings.mode}" }
+            if (settings.mode == "vk_link") {
                 require(settings.vkLink.isNotBlank()) { "VK link is empty" }
             }
             require(settings.streams in 1..16) { "Streams must be between 1 and 16" }
