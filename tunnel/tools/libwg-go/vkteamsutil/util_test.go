@@ -93,3 +93,74 @@ func TestCredentialExpiryFallsBackForExpiredAndImplausibleValues(t *testing.T) {
 		}
 	}
 }
+
+func TestDescribeTURNURLsDistinguishesPlainTLSAndDTLS(t *testing.T) {
+	got := DescribeTURNURLs([]string{
+		"turn:relay.example.net:19302?transport=udp",
+		"turn:relay.example.net:443?transport=tcp",
+		"turns:tls.example.net:5349?transport=tcp",
+		"turns:dtls.example.net:5349?transport=udp",
+		"turns:default-tls.example.net",
+	})
+
+	if len(got) != 5 {
+		t.Fatalf("got %d descriptions, want 5", len(got))
+	}
+	checks := []struct {
+		index int
+		scheme, host, port, transport, security, support string
+	}{
+		{0, "turn", "relay.example.net", "19302", "UDP", "plain", "current-client"},
+		{1, "turn", "relay.example.net", "443", "TCP", "plain", "current-client"},
+		{2, "turns", "tls.example.net", "5349", "TLS/TCP", "encrypted", "not-yet-supported"},
+		{3, "turns", "dtls.example.net", "5349", "DTLS/UDP", "encrypted", "not-yet-supported"},
+		{4, "turns", "default-tls.example.net", "5349(default)", "TLS/TCP", "encrypted", "not-yet-supported"},
+	}
+	for _, check := range checks {
+		item := got[check.index]
+		if item.Scheme != check.scheme || item.Host != check.host || item.Port != check.port ||
+			item.Transport != check.transport || item.Security != check.security || item.Support != check.support {
+			t.Errorf("description[%d] = %#v; want scheme=%s host=%s port=%s transport=%s security=%s support=%s",
+				check.index, item, check.scheme, check.host, check.port, check.transport, check.security, check.support)
+		}
+	}
+}
+
+func TestDescribeTURNURLsNeverLeaksSecretsOrUntrustedURIFragments(t *testing.T) {
+	got := DescribeTURNURLs([]string{
+		"turn:relay.example.net:3478?transport=udp&token=TOP_SECRET",
+		"turn:user:password@relay.example.net:3478",
+		"turn:relay.example.net:3478/path?token=TOP_SECRET",
+		"stun:relay.example.net:3478",
+	})
+	if len(got) != 4 {
+		t.Fatalf("got %d descriptions, want 4", len(got))
+	}
+	for i, item := range got {
+		combined := item.Scheme + " " + item.Host + " " + item.Port + " " +
+			item.Transport + " " + item.Security + " " + item.Support
+		if strings.Contains(combined, "TOP_SECRET") || strings.Contains(combined, "password") || strings.Contains(combined, "user") {
+			t.Errorf("description[%d] leaked URI data: %q", i, combined)
+		}
+	}
+	if got[1].Support != "invalid-uri" || got[2].Support != "invalid-uri" {
+		t.Errorf("userinfo/path URIs should be rejected: %#v", got)
+	}
+	if got[3].Support != "unsupported-scheme" || got[3].Scheme != "stun" {
+		t.Errorf("STUN URI should be reported as unsupported scheme: %#v", got[3])
+	}
+}
+
+func TestDescribeTURNURLsValidatesIPv6AndPorts(t *testing.T) {
+	got := DescribeTURNURLs([]string{
+		"turn:[2001:db8::1]:19302?transport=udp",
+		"turn:2001:db8::1:19302?transport=udp",
+		"turn:relay.example.net:70000?transport=udp",
+	})
+	if got[0].Host != "2001:db8::1" || got[0].Support != "current-client" {
+		t.Errorf("valid IPv6 TURN URI was not parsed: %#v", got[0])
+	}
+	if got[1].Support != "invalid-uri" || got[2].Support != "invalid-uri" {
+		t.Errorf("invalid authority/port should be rejected: %#v", got)
+	}
+}
