@@ -150,6 +150,7 @@ public final class TurnBackend {
      * @param mode TURN mode
      * @param n Number of streams
      * @param useUdp Whether UDP is enabled
+     * @param useTls Whether experimental TLS-over-TCP is enabled (VK Teams only)
      * @param listenAddr Local listen address
      * @param turnIp TURN server IP
      * @param turnPort TURN server port
@@ -165,6 +166,7 @@ public final class TurnBackend {
             String mode,
             int n,
             int useUdp,
+            int useTls,
             String listenAddr,
             String turnIp,
             int turnPort,
