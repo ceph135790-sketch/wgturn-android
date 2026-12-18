@@ -94,27 +94,6 @@ const iPacketBuffMaxSize = 2048
 // advertised host:port. Use a certificate SAN-covered DNS name for SNI and
 // normal x509 hostname verification; never disable certificate validation.
 const vkTeamsTLSServerName = "mycdn.me"
-func normalizeVkTeamsTLSServerName(value string) (string, error) {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		value = vkTeamsTLSServerName
-	}
-	value = strings.TrimSuffix(strings.ToLower(value), ".")
-	if len(value) == 0 || len(value) > 253 || net.ParseIP(value) != nil {
-		return "", fmt.Errorf("invalid TLS SNI hostname")
-	}
-	for _, label := range strings.Split(value, ".") {
-		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
-			return "", fmt.Errorf("invalid TLS SNI hostname")
-		}
-		for _, r := range label {
-			if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-') {
-				return "", fmt.Errorf("invalid TLS SNI hostname")
-			}
-		}
-	}
-	return value, nil
-}
 
 var packetPool = sync.Pool{
     New: func() interface{} {
@@ -793,7 +772,7 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	useTLS := useTLSC != 0
 	tlsServerName := C.GoString(tlsServerNameC)
 	if useTLS {
-		normalizedSNI, sniErr := normalizeVkTeamsTLSServerName(tlsServerName)
+		normalizedSNI, sniErr := vkteamsutil.NormalizeTLSServerName(tlsServerName)
 		if sniErr != nil {
 			turnLog("[PROXY] Invalid TLS SNI hostname; refusing TLS startup")
 			return -1
